@@ -23,7 +23,6 @@ py -3.14 scripts/build_windows.py --ui-only
 | `PATH` | `GitRoot\flutter\bin`、`GitRoot\vcpkg` | 查找 Flutter 和 vcpkg 命令 |
 | `PUB_CACHE` | `GitRoot\pub-cache` | 由 Pub 管理 Dart 和 Git 依赖 |
 | `VCPKG_ROOT` | `GitRoot\vcpkg` | 使用 `installed\x64-windows-static` 下的库 |
-| `LIBCLANG_PATH` | `C:\Development\llvm\bin` | 提供 bindgen 需要的 libclang.dll |
 
 `PUB_CACHE` 只存放可复用的包源码、Git 检出和校验数据。具体使用哪些版本由本项目的 `flutter/pubspec.lock` 决定。`VCPKG_ROOT/installed` 里的静态库可供使用相同版本、特性和目标架构的项目复用。
 
@@ -34,14 +33,17 @@ py -3.14 scripts/build_windows.py --ui-only
 | `flutter/lib/`、`libs/hbb_common/` | 客户端源码和正式子模块，保留在仓库中 |
 | `flutter/.dart_tool/`、`flutter/build/`、各平台的 `flutter/ephemeral/` | 本项目解析的包路径、插件链接、Flutter 编译缓存和产物 |
 | `target/release/`、`target/win64/`、`target/build-logs/` | 本项目的 Cargo、CMake 构建文件和日志 |
+| `target/libclang/` | Rust bindgen 使用的 Windows x64 版 libclang 18.1.1，仅完整构建需要 |
 | `target/portable-inputs/`、`target/portable-tools/` | Windows 打包专用驱动和 Python 依赖 |
 | `dist/` | 可分发的单文件客户端 |
 
-清理本项目的构建缓存不会删除外部工具链。缓存缺失时需联网重新下载，驱动包在解压前校验 SHA-256。
+完整构建会在缺少 libclang 时通过 pip 安装到 `target/libclang/`，校验 DLL 的 SHA-256，并仅在构建进程中设置 `LIBCLANG_PATH`。仅修改 UI 时，`--ui-only` 会跳过这一步。
+
+清理本项目的构建缓存不会删除外部工具链。重新构建时可能需要联网获取 libclang、Brotli 和驱动包，驱动包在解压前校验 SHA-256。
 
 ## 新机器准备
 
-1. 准备 Python 3.14、Rust、Visual Studio 2022 C++ 工具链、Windows SDK、CMake 和 libclang。Flutter 未检测到 VS 内置 CMake 时，脚本调用 PATH 中的独立 CMake。
+1. 准备 Python 3.14、Rust、Visual Studio 2022 C++ 工具链、Windows SDK 和 CMake。Flutter 未检测到 VS 内置 CMake 时，脚本调用 PATH 中的独立 CMake。
 2. 初始化 Git 子模块。按 [官方 Windows 工作流](../.github/workflows/flutter-build.yml) 准备与源码版本匹配的 `bridge-artifact`、Flutter 和 vcpkg 依赖。当前基线使用 Flutter 3.24.5，SDK 需要应用[下拉菜单补丁](../.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff)。更新或重置共享 SDK 前请检查补丁。
 3. 设置上述变量。脚本默认使用已有的 Cargo 和 Pub 缓存。新机器首次构建或锁文件变更时，在仓库根目录运行 `cargo fetch --locked`，再到 `flutter/` 执行 `flutter pub get --enforce-lockfile`。Windows 未启用符号链接时，脚本可通过目录联接处理桌面插件。
 4. 回到仓库根目录执行完整构建。单文件打包使用 [RustDesk 自带的打包器](../libs/portable/generate.py)。

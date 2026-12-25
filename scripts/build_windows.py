@@ -41,6 +41,20 @@ def run(name, *args, cwd=ROOT, fallback=None):
     return True
 
 
+def prepare_libclang():
+    tools = TARGET / "libclang"
+    native = tools / "clang/native"
+    dll = native / "libclang.dll"
+    if not dll.is_file():
+        run("libclang", sys.executable, "-m", "pip", "install", "--target", tools,
+            "--only-binary=:all:", "--no-deps", "--no-compile", "--upgrade", "libclang==18.1.1")
+    if hashlib.sha256(dll.read_bytes()).hexdigest() != (
+        "b13ec96d9a036d6c6c36dd09e00415ead7acc7fcfd40e721bf33ea86b3490f9d"
+    ):
+        raise SystemExit(f"Unexpected Windows x64 libclang: {dll}")
+    os.environ["LIBCLANG_PATH"] = str(native)
+
+
 def prepare_plugins():
     args = (FLUTTER, "pub", "get", "--offline", "--enforce-lockfile")
     ready = run("pub", *args, cwd=APP, fallback="requires symlink support")
@@ -154,9 +168,6 @@ def main():
     args = parser.parse_args()
     if not FLUTTER:
         raise SystemExit("Add the Flutter SDK bin directory to PATH.")
-    for name in ("VCPKG_ROOT", "LIBCLANG_PATH"):
-        if not os.environ.get(name):
-            raise SystemExit(f"Set {name} before building.")
     LOGS.mkdir(parents=True, exist_ok=True)
     os.environ.update(
         PYTHONPATH=str(TARGET / "portable-tools"),
@@ -166,6 +177,9 @@ def main():
         CARGO_TARGET_DIR=str(TARGET), CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true",
     )
     if not args.ui_only:
+        if not os.environ.get("VCPKG_ROOT"):
+            raise SystemExit("Set VCPKG_ROOT before building.")
+        prepare_libclang()
         run("rust", "cargo", "build", "--locked", "--release", "--lib",
             "--features", "flutter,hwcodec,vram")
         run("virtual-display", "cargo", "build", "--locked", "--release",
