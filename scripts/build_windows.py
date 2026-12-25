@@ -9,16 +9,17 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "flutter"
 TARGET = ROOT / "target"
-DEPS = TARGET / "deps-win"
 RELEASE = TARGET / "release"
 PORTABLE = ROOT / "libs/portable"
 LOGS = TARGET / "build-logs"
-FLUTTER = DEPS / "flutter/bin/flutter.bat"
+FLUTTER = shutil.which("flutter")
+PUB_CACHE = Path(os.environ.get("PUB_CACHE") or Path(os.environ["LOCALAPPDATA"]) / "Pub/Cache")
 DRIVERS = {
     "printer_driver_adapter.zip": "e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781",
     "rustdesk_printer_driver_v4-1.4.zip": "c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5",
@@ -54,7 +55,7 @@ def prepare_plugins():
         for plugin in plugins["plugins"][platform]:
             source = Path(plugin["path"]).resolve(strict=True)
             link = links / plugin["name"]
-            if not source.is_relative_to(DEPS) or link.parent != links:
+            if not source.is_relative_to(PUB_CACHE.resolve()) or link.parent != links:
                 raise SystemExit(f"Unexpected plugin path: {source} -> {link}")
             if not link.exists():
                 _winapi.CreateJunction(str(source), str(link))
@@ -84,9 +85,20 @@ def build_windows():
 
 def add_drivers(payload):
     for filename, digest in DRIVERS.items():
-        archive = DEPS / "portable-inputs" / filename
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        archive = TARGET / "portable-inputs" / filename
+        if archive.exists():
+            data = archive.read_bytes()
+        else:
+            release = ("rustdesk-org/rdev/releases/download/usbmmidd_v2"
+                       if filename == "usbmmidd_v2.zip"
+                       else "rustdesk/hbb_common/releases/download/driver")
+            with urllib.request.urlopen(f"https://github.com/{release}/{filename}", timeout=60) as response:
+                data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
             raise SystemExit(f"Unexpected driver archive: {archive}")
+        if not archive.exists():
+            archive.parent.mkdir(exist_ok=True)
+            archive.write_bytes(data)
         with zipfile.ZipFile(archive) as z:
             for member in z.namelist():
                 if member.endswith(("/", ".exe", ".bat")) or "/Win32/" in member:
@@ -99,6 +111,10 @@ def add_drivers(payload):
 
 
 def package(bundle):
+    tools = TARGET / "portable-tools"
+    if not (tools / "brotli.py").is_file():
+        run("brotli", sys.executable, "-m", "pip", "install", "--target", tools,
+            "-r", PORTABLE / "requirements.txt")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text("utf-8"))["package"]["version"]
     output = ROOT / "dist" / f"RustDesk-{version}-x64.exe"
     generated = [PORTABLE / "data.bin", PORTABLE / "app_metadata.toml"]
@@ -136,15 +152,17 @@ def main():
     parser.add_argument("--ui-only", action="store_true",
                         help="Reuse Rust DLLs from the previous full build.")
     args = parser.parse_args()
+    if not FLUTTER:
+        raise SystemExit("Add the Flutter SDK bin directory to PATH.")
+    for name in ("VCPKG_ROOT", "LIBCLANG_PATH"):
+        if not os.environ.get(name):
+            raise SystemExit(f"Set {name} before building.")
     LOGS.mkdir(parents=True, exist_ok=True)
     os.environ.update(
-        PATH=str(FLUTTER.parent) + os.pathsep + os.environ["PATH"],
-        PUB_CACHE=str(DEPS / "pub-cache"),
-        PYTHONPATH=str(DEPS / "portable-tools"),
+        PYTHONPATH=str(TARGET / "portable-tools"),
         FLUTTER_SUPPRESS_ANALYTICS="true", DART_SUPPRESS_ANALYTICS="true", CI="true",
-        VCPKG_ROOT=str(DEPS / "v"), VCPKG_DEFAULT_TRIPLET="x64-windows-static",
+        VCPKG_DEFAULT_TRIPLET="x64-windows-static",
         VCPKG_DEFAULT_HOST_TRIPLET="x64-windows-static",
-        LIBCLANG_PATH=str(DEPS / "tools/clang/native"),
         CARGO_TARGET_DIR=str(TARGET), CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true",
     )
     if not args.ui_only:
