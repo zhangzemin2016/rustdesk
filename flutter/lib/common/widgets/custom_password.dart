@@ -58,6 +58,7 @@ class SpecialCharacterValidationRule extends ValidationRule {
 
 class MinCharactersValidationRule extends ValidationRule {
   final int _numberOfCharacters;
+  int get minimum => _numberOfCharacters;
   MinCharactersValidationRule(this._numberOfCharacters);
 
   @override
@@ -73,13 +74,35 @@ class PasswordStrengthIndicator extends StatelessWidget {
   final RxString password;
   final double weakMedium = 0.33;
   final double mediumStrong = 0.67;
-  const PasswordStrengthIndicator({Key? key, required this.password})
+  final bool compact;
+  const PasswordStrengthIndicator(
+      {Key? key, required this.password, this.compact = false})
       : super(key: key);
 
   @override
   Widget build(BuildContext context) {
     return Obx(() {
+      if (compact && password.isEmpty) return const SizedBox.shrink();
       var strength = estimatePasswordStrength(password.value);
+      if (compact) {
+        final colors = Theme.of(context).colorScheme;
+        final level =
+            strength < weakMedium ? 1 : (strength < mediumStrong ? 2 : 3);
+        final color = level == 1 ? colors.error : colors.primary;
+        return Row(mainAxisSize: MainAxisSize.min, children: [
+          for (int i = 0; i < 3; i++)
+            Container(
+                width: 17,
+                height: 4,
+                margin: const EdgeInsets.only(right: 3),
+                decoration: BoxDecoration(
+                    color: i < level ? color : colors.outline,
+                    borderRadius: BorderRadius.circular(2))),
+          const SizedBox(width: 3),
+          Text(translate(_getLabel(strength)),
+              style: TextStyle(fontSize: 12, color: color)),
+        ]);
+      }
       return Row(
         children: [
           Expanded(

@@ -823,14 +823,15 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
 }
 
 Future<List<TRadioMenu<String>>> toolbarViewStyle(
-    BuildContext context, String id, FFI ffi) async {
+    BuildContext context, String id, FFI ffi,
+    {VoidCallback? onCustomApplied}) async {
   final groupValue =
       await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
   void onChanged(String? value) async {
     if (value == null) return;
-    bind
-        .sessionSetViewStyle(sessionId: ffi.sessionId, value: value)
-        .then((_) => ffi.canvasModel.updateViewStyle());
+    await bind.sessionSetViewStyle(sessionId: ffi.sessionId, value: value);
+    await ffi.canvasModel.updateViewStyle();
+    if (value == kRemoteViewStyleCustom) onCustomApplied?.call();
   }
 
   return _registerRadioMenuShortcuts(ffi, [

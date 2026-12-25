@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import '../widgets/device_center.dart';
+import '../widgets/center_label.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/connection_page_title.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -14,7 +16,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
-import '../../common.dart';
+import '../../common.dart' hide Dialog;
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
@@ -22,7 +24,9 @@ import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 
 class OnlineStatusWidget extends StatefulWidget {
-  const OnlineStatusWidget({Key? key, this.onSvcStatusChanged})
+  final bool compact;
+  const OnlineStatusWidget(
+      {Key? key, this.onSvcStatusChanged, this.compact = false})
       : super(key: key);
 
   final VoidCallback? onSvcStatusChanged;
@@ -33,7 +37,7 @@ class OnlineStatusWidget extends StatefulWidget {
 
 /// State for the connection page.
 class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
-  final _svcStopped = Get.find<RxBool>(tag: 'stop-service');
+  final _svcStopped = Get.put<RxBool>(false.obs, tag: 'stop-service');
   final _svcIsUsingPublicServer = true.obs;
   Timer? _updateTimer;
 
@@ -66,6 +70,41 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
   @override
   Widget build(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
+    if (widget.compact) {
+      return Obx(() {
+        final ready = stateGlobal.svcStatus.value == SvcStatus.ready &&
+            !_svcStopped.value;
+        final label = _svcStopped.value
+            ? translate('Start service')
+            : ready
+                ? centerLabel('已就绪', translate('Ready'))
+                : stateGlobal.svcStatus.value == SvcStatus.connecting
+                    ? centerLabel('连接中', 'Connecting')
+                    : centerLabel('未就绪', 'Not ready');
+        return Padding(
+            padding: EdgeInsets.only(left: context.narrow ? 10 : 18),
+            child: InkWell(
+                onTap: _svcStopped.value ? () => start_service(true) : null,
+                child: Row(children: [
+                  Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: ready
+                              ? Theme.of(context).colorScheme.primary
+                              : kColorWarn,
+                          boxShadow: const [
+                            BoxShadow(color: Color(0x0c61e4c0), spreadRadius: 4)
+                          ])),
+                  const SizedBox(width: 8),
+                  Text(label,
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: context.tone(0xffc0cfd9, 0xff576f81))),
+                ])));
+      });
+    }
     startServiceWidget() => Offstage(
           offstage: !_svcStopped.value,
           child: InkWell(
@@ -189,7 +228,8 @@ class _OnlineStatusWidgetState extends State<OnlineStatusWidget> {
 
 /// Connection page for connecting to a remote peer.
 class ConnectionPage extends StatefulWidget {
-  const ConnectionPage({Key? key}) : super(key: key);
+  final Widget? identity;
+  const ConnectionPage({Key? key, this.identity}) : super(key: key);
 
   @override
   State<ConnectionPage> createState() => _ConnectionPageState();
@@ -301,8 +341,101 @@ class _ConnectionPageState extends State<ConnectionPage>
     }
   }
 
+  Route<void>? _idDialog;
+
+  void _showConnect() async {
+    if (_idDialog != null) return;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<void>(
+        context: context,
+        themes: InheritedTheme.capture(from: context, to: navigator.context),
+        barrierColor: const Color(0x96060b11),
+        builder: (dialogContext) => Dialog(
+              backgroundColor: dialogContext.tone(0xff1a242e, 0xffffffff),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(
+                      color: dialogContext.tone(0xff394855, 0xffdbe4e9))),
+              child: SingleChildScrollView(
+                  child: _buildRemoteIDTextField(dialogContext)),
+            ));
+    _idDialog = route;
+    // Submitting removes the route directly, which can leave push() pending.
+    unawaited(navigator.push(route));
+    await route.completed;
+    _idDialog = null;
+  }
+
+  void _refreshDevices() {
+    switch (gFFI.peerTabModel.currentTab) {
+      case 0:
+        bind.mainLoadRecentPeers();
+        break;
+      case 1:
+        bind.mainLoadFavPeers();
+        break;
+      case 2:
+        bind.mainLoadLanPeers();
+        bind.mainDiscover();
+        break;
+    }
+  }
+
+  Widget _heading(BuildContext context) {
+    return SizedBox(
+        height: 40,
+        child: Row(children: [
+          Text(centerLabel('我的设备', 'My devices'), style: context.pageTitle),
+          const SizedBox(width: 14),
+          Expanded(
+              child: MediaQuery.sizeOf(context).width <= 775
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: ValueListenableBuilder<(int, int)>(
+                          valueListenable: gFFI.peerTabModel.displayedCounts,
+                          builder: (_, counts, __) => Text(
+                              centerLabel(
+                                  '${counts.$1} 台在线  ·  共 ${counts.$2} 台',
+                                  '${counts.$1} online  ·  ${counts.$2} total'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 13,
+                                  color:
+                                      context.tone(0xffa0b1c0, 0xff576f81)))))),
+          ListenableBuilder(
+              listenable: gFFI.peerTabModel,
+              builder: (_, __) => gFFI.peerTabModel.currentTab < 3
+                  ? CenterAction(
+                      Icons.refresh,
+                      gFFI.peerTabModel.currentTab == 2
+                          ? centerLabel(
+                              '刷新局域网设备\nWindows 对端需安装 RustDesk 并允许局域网发现',
+                              translate('Refresh'))
+                          : translate('Refresh'),
+                      _refreshDevices)
+                  : const SizedBox.shrink()),
+          const SizedBox(width: 14),
+          SizedBox(
+              height: 40,
+              child: ElevatedButton.icon(
+                  onPressed: _showConnect,
+                  icon: CenterGlyph.plus.icon(
+                      stroke: 2,
+                      color: Theme.of(context).colorScheme.onPrimary),
+                  label: Text(centerLabel('通过 ID 连接', 'Connect by ID')))),
+        ]));
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (CenterTheme.active(context)) {
+      return DeviceCenterLayout(
+          header: _heading(context),
+          devices: const PeerTabPage(),
+          identity: widget.identity);
+    }
     final isOutgoingOnly = bind.isOutgoingOnly();
     return Column(
       children: [
@@ -328,12 +461,19 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// Callback for the connect button.
   /// Connects to the selected peer.
   void onConnect(
-      {bool isFileTransfer = false,
+      {String loginMethod = '',
+      bool isFileTransfer = false,
       bool isViewCamera = false,
       bool isTerminal = false,
       bool isTcpTunneling = false}) {
+    if (CenterTheme.active(context)) {
+      if (_idController.id.isEmpty) return;
+      final route = _idDialog;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+    }
     var id = _idController.id;
     connect(context, id,
+        loginMethod: loginMethod,
         isFileTransfer: isFileTransfer,
         isViewCamera: isViewCamera,
         isTerminal: isTerminal,
@@ -348,7 +488,7 @@ class _ConnectionPageState extends State<ConnectionPage>
             bool isTcpTunneling = false}) =>
         MenuEntryButton<String>(
           childBuilder: (style) => Text(translate(title), style: style),
-          proc: () => connect(context, _idController.id,
+          proc: () => onConnect(
               loginMethod: 'request-approval',
               isFileTransfer: isFileTransfer,
               isViewCamera: isViewCamera,
@@ -366,7 +506,8 @@ class _ConnectionPageState extends State<ConnectionPage>
       entries: [
         action('Connect'),
         action('Transfer file', isFileTransfer: true),
-        if (!isViewCameraMenuHidden()) action('View camera', isViewCamera: true),
+        if (!isViewCameraMenuHidden())
+          action('View camera', isViewCamera: true),
         if (!isTerminalMenuHidden())
           action('${translate('Terminal')} (beta)', isTerminal: true),
         if (isDesktop && !isTcpTunnelingMenuHidden())
@@ -378,16 +519,44 @@ class _ConnectionPageState extends State<ConnectionPage>
   /// UI for the remote ID TextField.
   /// Search for a peer.
   Widget _buildRemoteIDTextField(BuildContext context) {
+    final center = CenterTheme.active(this.context);
     var w = Container(
-      width: 320 + 20 * 2,
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
-      decoration: BoxDecoration(
-          borderRadius: const BorderRadius.all(Radius.circular(13)),
-          border: Border.all(color: Theme.of(context).colorScheme.background)),
+      width: center ? 445 : 360,
+      padding: center
+          ? const EdgeInsets.symmetric(horizontal: 27, vertical: 26)
+          : const EdgeInsets.fromLTRB(20, 24, 20, 22),
+      decoration: center
+          ? null
+          : BoxDecoration(
+              borderRadius: const BorderRadius.all(Radius.circular(13)),
+              border:
+                  Border.all(color: Theme.of(context).colorScheme.background)),
       child: Ink(
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            getConnectionPageTitle(context, false).marginOnly(bottom: 15),
+            if (center)
+              Row(children: [
+                Container(
+                    width: 43,
+                    height: 43,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: context.tone(0xff20433e, 0xffdcf4ee),
+                        borderRadius: BorderRadius.circular(12)),
+                    child: CenterGlyph.logo.icon(
+                        size: 23,
+                        color: Theme.of(context).colorScheme.primary)),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Text(centerLabel('通过 ID 连接', 'Connect by ID'),
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w600))),
+                CenterAction(Icons.close, translate('Close'),
+                    () => Navigator.of(context).pop()),
+              ]).marginOnly(bottom: 18)
+            else
+              getConnectionPageTitle(context, false).marginOnly(bottom: 15),
             Row(
               children: [
                 Expanded(
@@ -452,24 +621,34 @@ class _ConnectionPageState extends State<ConnectionPage>
                     return Obx(() => TextField(
                           autocorrect: false,
                           enableSuggestions: false,
+                          autofocus: center,
                           keyboardType: TextInputType.visiblePassword,
                           focusNode: fieldFocusNode,
-                          style: const TextStyle(
-                            fontFamily: 'WorkSans',
-                            fontSize: 22,
-                            height: 1.4,
-                          ),
+                          style: center
+                              ? const TextStyle(fontSize: 14, height: 1.4)
+                              : const TextStyle(
+                                  fontFamily: 'WorkSans',
+                                  fontSize: 22,
+                                  height: 1.4,
+                                ),
                           maxLines: 1,
                           cursorColor:
                               Theme.of(context).textTheme.titleLarge?.color,
                           decoration: InputDecoration(
-                              filled: false,
+                              filled: center,
+                              isDense: center ? true : null,
                               counterText: '',
-                              hintText: _idInputFocused.value
+                              hintText: _idInputFocused.value && !center
                                   ? null
-                                  : translate('Enter Remote ID'),
-                              contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 15, vertical: 13)),
+                                  : center
+                                      ? centerLabel('输入对方设备 ID',
+                                          translate('Enter Remote ID'))
+                                      : translate('Enter Remote ID'),
+                              contentPadding: center
+                                  ? const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 10)
+                                  : const EdgeInsets.symmetric(
+                                      horizontal: 15, vertical: 13)),
                           controller: fieldTextEditingController,
                           inputFormatters: [IDTextInputFormatter()],
                           onChanged: (v) {
@@ -550,11 +729,14 @@ class _ConnectionPageState extends State<ConnectionPage>
                 )),
               ],
             ),
+            if (center)
+              const Padding(
+                  padding: EdgeInsets.only(top: 18), child: Divider()),
             Padding(
-              padding: const EdgeInsets.only(top: 13.0),
+              padding: EdgeInsets.only(top: center ? 18 : 13),
               child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                 SizedBox(
-                  height: 28.0,
+                  height: center ? 40 : 28,
                   child: ElevatedButton(
                     onPressed: () {
                       onConnect();
@@ -564,8 +746,8 @@ class _ConnectionPageState extends State<ConnectionPage>
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  height: 28.0,
-                  width: 28.0,
+                  height: center ? 40 : 28,
+                  width: center ? 36 : 28,
                   decoration: BoxDecoration(
                     border: Border.all(color: Theme.of(context).dividerColor),
                     borderRadius: BorderRadius.circular(8),
@@ -610,14 +792,15 @@ class _ConnectionPageState extends State<ConnectionPage>
                                     // `connect` routes this through the
                                     // desktop path only; the peer card gates
                                     // it the same way.
-                                    if (isDesktop && !isTcpTunnelingMenuHidden())
+                                    if (isDesktop &&
+                                        !isTcpTunnelingMenuHidden())
                                       (
                                         'TCP tunneling',
                                         () => onConnect(isTcpTunneling: true)
                                       ),
                                   ]
-                                      .map<MenuEntryBase<String>>(
-                                          (e) => MenuEntryButton<String>(
+                                      .map<MenuEntryBase<String>>((e) =>
+                                          MenuEntryButton<String>(
                                             childBuilder: (TextStyle? style) =>
                                                 Text(
                                               translate(e.$1),

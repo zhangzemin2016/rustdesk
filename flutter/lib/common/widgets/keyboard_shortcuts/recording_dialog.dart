@@ -374,7 +374,7 @@ class _RecordingDialogState extends State<_RecordingDialog> {
 
     final saveLabel = hasConflict ? 'Replace' : 'Save';
 
-    return AlertDialog(
+    return desktopDialogTheme(AlertDialog(
       title: Text(
         '${translate('Set shortcut')}: ${widget.actionLabel}',
       ),
@@ -422,6 +422,6 @@ class _RecordingDialogState extends State<_RecordingDialog> {
             onPressed: () => Navigator.of(context).pop(), isOutline: true),
         dialogButton(saveLabel, onPressed: canSave ? _onSave : null),
       ],
-    );
+    ));
   }
 }

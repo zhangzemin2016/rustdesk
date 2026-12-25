@@ -194,7 +194,7 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
   Future<void> resetToDefaultsWithConfirm() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => desktopDialogTheme(AlertDialog(
         title: Text(translate('Reset to defaults')),
         content: Text(translate('shortcut-reset-confirm-tip')),
         actions: [
@@ -202,7 +202,7 @@ class KeyboardShortcutsPageBodyState extends State<KeyboardShortcutsPageBody> {
               onPressed: () => Navigator.of(ctx).pop(false), isOutline: true),
           dialogButton('OK', onPressed: () => Navigator.of(ctx).pop(true)),
         ],
-      ),
+      )),
     );
     if (confirmed == true) {
       await _resetToDefaults();

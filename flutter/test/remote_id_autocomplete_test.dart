@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common.dart' hide Dialog;
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/desktop/pages/connection_page.dart';
+import 'package:flutter_hbb/desktop/widgets/device_center.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -33,17 +36,51 @@ class _OutgoingClient extends Fake implements RustdeskImpl {
   @override
   Future<String> mainGetLastRemoteId({dynamic hint}) async => '';
   @override
+  Future<String> mainHandleRelayId({required String id, dynamic hint}) =>
+      Completer<String>().future; // Keep the test inside the main window.
+  @override
   Future<void> mainLoadRecentPeers({dynamic hint}) async {}
   @override
   Future<void> mainLoadLanPeers({dynamic hint}) async {}
 }
 
 void main() {
-  testWidgets('refreshing recent peers keeps the remote ID caret',
-      (tester) async {
+  setUpAll(() async {
     isTest = true;
     platformFFI.setBindingForTesting(_OutgoingClient());
     await initGlobalFFI();
+  });
+
+  testWidgets('Connect by ID reopens after submitting a connection',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: MyTheme.lightTheme,
+      home: ChangeNotifierProvider.value(
+        value: gFFI.peerTabModel,
+        child: const CenterTheme(child: Scaffold(body: ConnectionPage())),
+      ),
+    ));
+    for (final useEnter in [false, true]) {
+      await tester.tap(find.text('Connect by ID'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '123456789');
+      if (useEnter) {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      } else {
+        await tester.tap(find.descendant(
+            of: find.byType(Dialog), matching: find.byType(ElevatedButton)));
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+    }
+    await tester.tap(find.text('Connect by ID'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('refreshing recent peers keeps the remote ID caret',
+      (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: MyTheme.lightTheme,
       home: ChangeNotifierProvider.value(

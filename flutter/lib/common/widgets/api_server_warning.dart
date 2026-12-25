@@ -25,6 +25,8 @@ class ApiServerWarning extends StatelessWidget {
   final TextEditingController idController;
   final String message;
   final String emptyMessage;
+  final TextStyle? style;
+  final EdgeInsetsGeometry padding;
   final String Function({required String api, required String custom})
       resolveApiServer;
 
@@ -34,6 +36,8 @@ class ApiServerWarning extends StatelessWidget {
     required this.idController,
     required this.message,
     required this.emptyMessage,
+    this.style,
+    this.padding = EdgeInsets.zero,
     this.resolveApiServer = _resolveApiServer,
   });
 
@@ -61,10 +65,12 @@ class ApiServerWarning extends StatelessWidget {
         }
         return Align(
           alignment: AlignmentDirectional.centerStart,
-          child: Text(
-            controller.text.trim().isEmpty ? emptyMessage : message,
-            style: TextStyle(color: Colors.orange.shade700),
-          ),
+          child: Padding(
+              padding: padding,
+              child: Text(
+                controller.text.trim().isEmpty ? emptyMessage : message,
+                style: style ?? TextStyle(color: Colors.orange.shade700),
+              )),
         );
       },
     );

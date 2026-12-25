@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 
+import '../widgets/device_center.dart';
+import '../widgets/center_label.dart';
+import '../widgets/center_permanent_password_dialog.dart';
 import 'package:auto_size_text/auto_size_text.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -43,7 +46,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   bool get wantKeepAlive => true;
   var systemError = '';
   StreamSubscription? _uniLinksSubscription;
-  var svcStopped = false.obs;
+  final svcStopped = Get.put<RxBool>(false.obs, tag: 'stop-service');
   var watchIsCanScreenRecording = false;
   var watchIsProcessTrust = false;
   var watchIsInputMonitoring = false;
@@ -60,6 +63,18 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   Widget build(BuildContext context) {
     super.build(context);
     final isIncomingOnly = bind.isIncomingOnly();
+    if (CenterTheme.active(context)) {
+      final outgoing = bind.isOutgoingOnly();
+      return _buildBlock(
+          child: Column(children: [
+        if (!outgoing) buildPresetPasswordWarning(),
+        if (bind.isCustomClient()) loadPowered(context),
+        Obx(() => buildHelpCards(stateGlobal.updateUrl.value)),
+        Expanded(
+            child:
+                ConnectionPage(identity: outgoing ? null : _identityPanel())),
+      ]));
+    }
     return _buildBlock(
         child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -75,6 +90,126 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return buildRemoteBlock(
         block: _block, mask: true, use: canBeBlocked, child: child);
   }
+
+  Widget _identityPanel() => ListenableBuilder(
+      listenable: Listenable.merge([
+        gFFI.serverModel,
+        gFFI.serverModel.serverId,
+        gFFI.serverModel.serverPasswd
+      ]),
+      builder: (context, _) {
+        final model = gFFI.serverModel;
+        final id = model.serverId.text;
+        final code = model.serverPasswd.text;
+        final temporary = model.approveMode != 'click' &&
+            model.verificationMethod != kUsePermanentPassword;
+        final theme = Theme.of(context);
+        Widget copy(String text) => CenterAction(
+            Icons.copy_outlined,
+            translate('Copy'),
+            text.isEmpty || text == '-' || text == translate('Generating ...')
+                ? null
+                : () async {
+                    await Clipboard.setData(ClipboardData(text: text));
+                    showToast(translate('Copied'));
+                  });
+        final small = context.compact;
+        final narrow = context.narrow;
+        Widget field(String label, List<Widget> children) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(label,
+                      style: TextStyle(
+                          fontSize: 13,
+                          height: 1.31,
+                          color: context.tone(0xffa4b6c6, 0xff576f81))),
+                  const SizedBox(height: 5),
+                  SizedBox(height: 32, child: Row(children: children)),
+                ]);
+        return Container(
+            padding: small
+                ? const EdgeInsets.symmetric(horizontal: 18, vertical: 14)
+                : const EdgeInsets.fromLTRB(22, 18, 22, 20),
+            decoration: panelDecoration(context,
+                    border: context.tone(0xff2c3944, 0xffdbe4e9))
+                .copyWith(
+                    gradient: context.night
+                        ? const LinearGradient(
+                            begin: Alignment(-1, -.3),
+                            end: Alignment(1, .3),
+                            colors: [Color(0xff1a252d), Color(0xff19232d)])
+                        : null),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Row(children: [
+                CenterGlyph.desk
+                    .icon(size: 21, color: theme.colorScheme.primary),
+                const SizedBox(width: 10),
+                Text(centerLabel('允许他人连接本机', translate('Your Desktop')),
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        height: 1.4)),
+              ]),
+              SizedBox(height: small ? 10 : 16),
+              Row(children: [
+                Expanded(
+                    child: field(centerLabel('本机设备 ID', 'Device ID'), [
+                  Flexible(
+                      child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(id,
+                              style: TextStyle(
+                                  fontSize: small || narrow ? 23 : 26,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: 1)))),
+                  const SizedBox(width: 11),
+                  copy(id),
+                ])),
+                SizedBox(
+                    height: 54,
+                    child: VerticalDivider(
+                        width: 1, color: context.tone(0xff32404b, 0xffdbe4e9))),
+                Expanded(
+                    child: Padding(
+                        padding: EdgeInsets.only(left: narrow ? 18 : 34),
+                        child: field(
+                            centerLabel(
+                                '临时验证码', translate('One-time Password')),
+                            [
+                              if (temporary) ...[
+                                Flexible(
+                                    child: MaskedCode(
+                                        code: code == '-' ? '' : code,
+                                        reveal:
+                                            centerLabel('显示验证码', 'Show code'),
+                                        hide:
+                                            centerLabel('隐藏验证码', 'Hide code'))),
+                                const SizedBox(width: 4),
+                                copy(code),
+                                const SizedBox(width: 4),
+                                CenterAction(
+                                    Icons.refresh,
+                                    translate('Refresh Password'),
+                                    () => bind.mainUpdateTemporaryPassword()),
+                              ] else ...[
+                                Flexible(
+                                    child:
+                                        Text(centerLabel('未启用', 'Disabled'))),
+                                if (!bind.isDisableSettings() &&
+                                    DesktopSettingPage.tabKeys
+                                        .contains(SettingsTabKey.safety))
+                                  CenterAction(
+                                      Icons.tune,
+                                      translate('Change Password'),
+                                      () => DesktopSettingPage.switch2page(
+                                          SettingsTabKey.safety)),
+                              ],
+                            ]))),
+              ]),
+            ]));
+      });
 
   Widget buildLeftPane(BuildContext context) {
     final isIncomingOnly = bind.isIncomingOnly();
@@ -472,6 +607,7 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
     if (isWindows && !bind.isDisableInstallation()) {
       if (!bind.mainIsInstalled()) {
+        if (CenterTheme.active(context)) return const SizedBox.shrink();
         return buildInstallCard(
             "", bind.isOutgoingOnly() ? "" : "install_tip", "Install",
             () async {
@@ -586,7 +722,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               exit(0);
             }
           },
-          child: Text(quitButtonText.isEmpty ? translate('Quit') : quitButtonText),
+          child:
+              Text(quitButtonText.isEmpty ? translate('Quit') : quitButtonText),
         ),
       ).marginAll(14);
     }
@@ -617,6 +754,28 @@ class _DesktopHomePageState extends State<DesktopHomePage>
           isCardClosed = true;
         });
       }
+    }
+
+    if (CenterTheme.active(context)) {
+      return Container(
+          color: Theme.of(context).cardColor,
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+          child: Row(children: [
+            Icon(Icons.info_outline,
+                size: 18, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(translate(content),
+                    maxLines: 2, overflow: TextOverflow.ellipsis)),
+            if (help != null && link != null)
+              TextButton(
+                  onPressed: () => launchUrl(Uri.parse(link)),
+                  child: Text(translate(help))),
+            if (btnText.isNotEmpty)
+              TextButton(onPressed: onPressed, child: Text(translate(btnText))),
+            if (closeButton == true)
+              CenterAction(Icons.close, translate('Close'), closeCard),
+          ]));
     }
 
     return Stack(
@@ -766,7 +925,6 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         }
       }
     });
-    Get.put<RxBool>(svcStopped, tag: 'stop-service');
     rustDeskWinManager.registerActiveWindowListener(onActiveWindowChanged);
 
     screenToMap(window_size.Screen screen) => {
@@ -787,7 +945,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
 
     bool isChattyMethod(String methodName) {
       switch (methodName) {
-        case kWindowBumpMouse: return true;
+        case kWindowBumpMouse:
+          return true;
       }
 
       return false;
@@ -828,16 +987,15 @@ class _DesktopHomePageState extends State<DesktopHomePage>
         if (args is Map &&
             args['session_id'] is String &&
             args['grant_id'] is String) {
-          await McpServerManager.instance.onControlTakenOver(
-              args['session_id'], args['grant_id']);
+          await McpServerManager.instance
+              .onControlTakenOver(args['session_id'], args['grant_id']);
         } else {
           debugPrint(
               'Invalid MCP takeover arguments: expected session and grant IDs.');
         }
       } else if (call.method == kWindowBumpMouse) {
-        return RdPlatformChannel.instance.bumpMouse(
-          dx: call.arguments['dx'],
-          dy: call.arguments['dy']);
+        return RdPlatformChannel.instance
+            .bumpMouse(dx: call.arguments['dx'], dy: call.arguments['dy']);
       } else if (call.method == kWindowEventMoveTabToNewWindow) {
         final args = call.arguments.split(',');
         int? windowId;
@@ -942,6 +1100,8 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
   final showStatusTipOnMobile =
       statusTip.isNotEmpty && !isDesktop && !isWebDesktop;
 
+  final useCenter = isWindows && !kUseCompatibleUiMode && !bind.isIncomingOnly();
+  final confirmationFocus = useCenter ? FocusNode() : null;
   gFFI.dialogManager.show((setState, close, context) {
     updateCanSubmit() {
       canSubmit = p0.text.trim().isNotEmpty || p1.text.trim().isNotEmpty;
@@ -986,6 +1146,58 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       close();
     }
 
+    void changePassword(String value) {
+      rxPass.value = value.trim();
+      setState(() {
+        errMsg0 = '';
+        updateCanSubmit();
+      });
+    }
+
+    void changeConfirmation(String value) {
+      setState(() {
+        errMsg1 = '';
+        updateCanSubmit();
+      });
+    }
+
+    Future<void> remove() async {
+      setState(() {
+        errMsg0 = "";
+        errMsg1 = "";
+      });
+      final ok = await bind.mainSetPermanentPasswordWithResult(password: "");
+      if (!ok) {
+        setState(() {
+          errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
+        });
+        return;
+      }
+      close();
+    }
+
+    if (useCenter) {
+      return CenterTheme(
+          child: CenterPermanentPasswordDialog(
+        password: p0,
+        confirmation: p1,
+        confirmationFocus: confirmationFocus!,
+        passwordError: errMsg0,
+        confirmationError: errMsg1,
+        statusTip: localPasswordSet
+            ? centerLabel('已设置固定密码，保存后将替换原密码', statusTip)
+            : statusTip,
+        maxLength: maxLength,
+        rules: rules,
+        value: rxPass,
+        onPasswordChanged: changePassword,
+        onConfirmationChanged: changeConfirmation,
+        onRemove: localPasswordSet ? remove : null,
+        onSave: canSubmit ? submit : null,
+        onClose: close,
+      ));
+    }
+
     return CustomAlertDialog(
       title: Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -1012,13 +1224,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                         errorText: errMsg0.isNotEmpty ? errMsg0 : null),
                     controller: p0,
                     autofocus: true,
-                    onChanged: (value) {
-                      rxPass.value = value.trim();
-                      setState(() {
-                        errMsg0 = '';
-                        updateCanSubmit();
-                      });
-                    },
+                    onChanged: changePassword,
                     maxLength: maxLength,
                   ).workaroundFreezeLinuxMint(),
                 ),
@@ -1041,12 +1247,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
                         labelText: translate('Confirmation'),
                         errorText: errMsg1.isNotEmpty ? errMsg1 : null),
                     controller: p1,
-                    onChanged: (value) {
-                      setState(() {
-                        errMsg1 = '';
-                        updateCanSubmit();
-                      });
-                    },
+                    onChanged: changeConfirmation,
                     maxLength: maxLength,
                   ).workaroundFreezeLinuxMint(),
                 ),
@@ -1098,21 +1299,7 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
         final removeButton = dialogButton(
           "Remove",
           icon: Icon(Icons.delete_outline_rounded),
-          onPressed: () async {
-            setState(() {
-              errMsg0 = "";
-              errMsg1 = "";
-            });
-            final ok =
-                await bind.mainSetPermanentPasswordWithResult(password: "");
-            if (!ok) {
-              setState(() {
-                errMsg0 = '${translate('Prompt')}: ${translate("Failed")}';
-              });
-              return;
-            }
-            close();
-          },
+          onPressed: remove,
           buttonStyle: ButtonStyle(
               backgroundColor: MaterialStatePropertyAll(Colors.red)),
         );
@@ -1151,5 +1338,5 @@ void setPasswordDialog({VoidCallback? notEmptyCallback}) async {
       onSubmit: canSubmit ? submit : null,
       onCancel: close,
     );
-  });
+  }, customLayer: useCenter).whenComplete(() => confirmationFocus?.dispose());
 }

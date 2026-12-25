@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../widgets/device_center.dart';
+import '../widgets/center_label.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
@@ -8,7 +10,7 @@ import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
-import 'package:path/path.dart';
+import 'package:path/path.dart' show join;
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -45,11 +47,17 @@ class _InstallPageState extends State<InstallPage> {
     return DragToResizeArea(
       resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
       enableResizeEdges: windowManagerEnableResizeEdges,
-      child: Container(
-        child: Scaffold(
-            backgroundColor: Theme.of(context).colorScheme.background,
-            body: DesktopTab(controller: tabController)),
-      ),
+      child: CenterTheme(
+          child: Scaffold(
+        body: Builder(
+            builder: (context) => PageView(
+                  controller: tabController.state.value.pageController,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: tabController.state.value.tabs
+                      .map((t) => t.page)
+                      .toList(),
+                )),
+      )),
     );
   }
 }
@@ -72,12 +80,6 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   final RxBool showProgress = false.obs;
   final RxBool btnEnabled = true.obs;
   final RxBool cancelEnabled = true.obs;
-
-  // todo move to theme.
-  final buttonStyle = OutlinedButton.styleFrom(
-    textStyle: TextStyle(fontSize: 14, fontWeight: FontWeight.normal),
-    padding: EdgeInsets.symmetric(vertical: 15, horizontal: 12),
-  );
 
   _InstallPageBodyState() {
     controller = TextEditingController(text: bind.installInstallPath());
@@ -119,6 +121,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
   @override
   void dispose() {
     windowManager.removeListener(this);
+    controller.dispose();
     super.dispose();
   }
 
@@ -130,171 +133,193 @@ class _InstallPageBodyState extends State<_InstallPageBody>
     windowManager.close();
   }
 
-  InkWell Option(RxBool option, {String label = ''}) {
-    return InkWell(
-      // todo mouseCursor: "SystemMouseCursors.forbidden" or no cursor on btnEnabled == false
-      borderRadius: BorderRadius.circular(6),
-      onTap: () => btnEnabled.value ? option.value = !option.value : null,
-      child: Row(
-        children: [
-          Obx(
-            () => Checkbox(
-              visualDensity: VisualDensity(horizontal: -4, vertical: -4),
-              value: option.value,
-              onChanged: (v) =>
-                  btnEnabled.value ? option.value = !option.value : null,
-            ).marginOnly(right: 8),
-          ),
-          Expanded(
-            child: Text(translate(label)),
-          ),
-        ],
-      ),
-    );
+  Widget _option(RxBool option, String label) {
+    return Obx(() {
+      final enabled = btnEnabled.value;
+      return InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: enabled ? () => option.toggle() : null,
+          child: Row(children: [
+            SizedBox(
+                width: 18,
+                height: 26,
+                child: Checkbox(
+                    value: option.value,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(4)),
+                    activeColor: context.tone(0xff61e4c0, 0xff118670),
+                    checkColor: context.night ? CenterTheme.ink : Colors.white,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    onChanged: enabled ? (v) => option.value = v! : null)),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(label,
+                    style: TextStyle(
+                        fontSize: 14, color: enabled ? null : context.subtle))),
+          ]));
+    });
+  }
+
+  Widget _actions(BuildContext context) {
+    // Opening the installer from the client exits the original process.
+    // Keep its portable launch action on the secondary button.
+    final returnToClient = !bind.installShowRunWithoutInstall();
+    return Align(
+        alignment: Alignment.centerRight,
+        child: Obx(() => Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                      style: TextButton.styleFrom(
+                          foregroundColor: context.subtle,
+                          minimumSize: const Size(0, 40)),
+                      onPressed: cancelEnabled.value &&
+                              (!returnToClient || btnEnabled.value)
+                          ? () {
+                              if (returnToClient) {
+                                bind.installRunWithoutInstall();
+                              } else {
+                                windowManager.close();
+                              }
+                            }
+                          : null,
+                      child: Text(centerLabel(
+                          '暂不安装',
+                          returnToClient
+                              ? translate('Run without install')
+                              : translate('Cancel')))),
+                  ElevatedButton(
+                      onPressed: btnEnabled.value ? install : null,
+                      child: Text(centerLabel(
+                          '同意并安装', translate('Accept and Install')))),
+                ])));
   }
 
   @override
   Widget build(BuildContext context) {
-    final double em = 13;
-    final isDarkTheme = MyTheme.currentThemeMode() == ThemeMode.dark;
-    return Scaffold(
-        backgroundColor: null,
-        body: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(translate('Installation'),
-                  style: Theme.of(context).textTheme.headlineMedium),
-              Table(
-                columnWidths: const {
-                  0: IntrinsicColumnWidth(),
-                  2: IntrinsicColumnWidth(),
-                },
-                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+    final theme = Theme.of(context);
+    final accent = theme.colorScheme.primary;
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) => windowManager.startDragging(),
+      child: Center(
+          child: SingleChildScrollView(
+        padding: const EdgeInsets.all(16),
+        child: Container(
+            width: 445,
+            padding: const EdgeInsets.symmetric(horizontal: 27, vertical: 26),
+            decoration: panelDecoration(context,
+                radius: 18,
+                fill: context.tone(0xff1a242e, 0xffffffff),
+                border: context.tone(0xff394855, 0xffdbe4e9)),
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TableRow(
-                    children: [
-                      Text('${translate('Installation Path')}:')
-                          .marginOnly(right: 10),
-                      TextField(
-                        controller: controller,
-                        readOnly: true,
-                        decoration: InputDecoration(
-                          contentPadding: EdgeInsets.all(0.75 * em),
-                        ),
-                      ).workaroundFreezeLinuxMint().marginOnly(right: 10),
-                      Obx(
-                        () => OutlinedButton.icon(
-                          icon: Icon(Icons.folder_outlined, size: 16),
-                          onPressed:
-                              btnEnabled.value ? selectInstallPath : null,
-                          style: buttonStyle,
-                          label: Text(translate('Change Path')),
-                        ),
-                      ),
-                    ],
-                  ),
-                  TableRow(
-                    children: [
-                      const SizedBox.shrink(),
-                      ValueListenableBuilder<TextEditingValue>(
-                        valueListenable: controller,
-                        builder: (context, value, child) =>
-                            InstallDirectoryWarning(directoryPath: value.text),
-                      ).marginOnly(right: 10),
-                      const SizedBox.shrink(),
-                    ],
-                  ),
-                ],
-              ).marginSymmetric(vertical: 2 * em),
-              Option(startmenu, label: 'Create start menu shortcuts')
-                  .marginOnly(bottom: 7),
-              Option(desktopicon, label: 'Create desktop icon')
-                  .marginOnly(bottom: 7),
-              Option(printer, label: 'Install {$appName} Printer'),
-              Container(
-                  padding: EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isDarkTheme
-                        ? Color.fromARGB(135, 87, 87, 90)
-                        : Colors.grey[100],
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: Colors.grey),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.info_outline_rounded, size: 32)
-                          .marginOnly(right: 16),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(translate('agreement_tip'))
-                              .marginOnly(bottom: em),
-                          InkWell(
-                            hoverColor: Colors.transparent,
-                            onTap: () => launchUrlString(
-                                'https://rustdesk.com/privacy.html'),
-                            child: Tooltip(
-                              message: 'https://rustdesk.com/privacy.html',
-                              child: Row(children: [
-                                Icon(Icons.launch_outlined, size: 16)
-                                    .marginOnly(right: 5),
-                                Text(
-                                  translate('End-user license agreement'),
-                                  style: const TextStyle(
-                                      decoration: TextDecoration.underline),
-                                )
-                              ]),
+                  Row(children: [
+                    Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            color: context.tone(0xff20433e, 0xffdcf4ee)),
+                        child:
+                            CenterGlyph.install.icon(size: 23, color: accent)),
+                    const SizedBox(width: 12),
+                    Expanded(
+                        child: Text(
+                            centerLabel('安装到本机', translate('Installation')),
+                            style: const TextStyle(
+                                fontSize: 19,
+                                height: 1.3,
+                                fontWeight: FontWeight.w600))),
+                    Obx(() => CenterAction(
+                        Icons.close,
+                        translate('Close'),
+                        cancelEnabled.value
+                            ? () => windowManager.close()
+                            : null)),
+                  ]),
+                  const SizedBox(height: 18),
+                  Text(centerLabel('安装位置', translate('Installation Path')),
+                      style: TextStyle(
+                          color: context.tone(0xffa4b6c6, 0xff576f81),
+                          fontSize: 13)),
+                  const SizedBox(height: 9),
+                  Row(children: [
+                    Expanded(
+                        child: Container(
+                            key: const ValueKey('installationPath'),
+                            height: 39,
+                            alignment: Alignment.centerLeft,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: context.tone(0xff111a23, 0xfff2f6f8),
+                              border: Border.all(
+                                  color: context.tone(0xff364653, 0xffd7e1e9)),
+                              borderRadius: BorderRadius.circular(8),
                             ),
-                          ),
-                        ],
-                      )
-                    ],
-                  )).marginSymmetric(vertical: 2 * em),
-              Row(
-                children: [
-                  Expanded(
-                    // NOT use Offstage to wrap LinearProgressIndicator
-                    child: Obx(() => showProgress.value
-                        ? LinearProgressIndicator().marginOnly(right: 10)
-                        : Offstage()),
-                  ),
-                  Obx(
-                    () => OutlinedButton.icon(
-                      icon: Icon(Icons.close_rounded, size: 16),
-                      label: Text(translate('Cancel')),
-                      onPressed: cancelEnabled.value
-                          ? () => windowManager.close()
-                          : null,
-                      style: buttonStyle,
-                    ).marginOnly(right: 10),
-                  ),
-                  Obx(
-                    () => ElevatedButton.icon(
-                      icon: Icon(Icons.done_rounded, size: 16),
-                      label: Text(translate('Accept and Install')),
-                      onPressed: btnEnabled.value ? install : null,
-                      style: buttonStyle,
-                    ),
-                  ),
-                  Offstage(
-                    offstage: bind.installShowRunWithoutInstall(),
-                    child: Obx(
-                      () => OutlinedButton.icon(
-                        icon: Icon(Icons.screen_share_outlined, size: 16),
-                        label: Text(translate('Run without install')),
-                        onPressed: btnEnabled.value
-                            ? () => bind.installRunWithoutInstall()
-                            : null,
-                        style: buttonStyle,
-                      ).marginOnly(left: 10),
-                    ),
-                  ),
-                ],
-              )
-            ],
-          ).paddingSymmetric(horizontal: 4 * em, vertical: 3 * em),
-        ));
+                            child: TextField(
+                                controller: controller,
+                                readOnly: true,
+                                style:
+                                    const TextStyle(fontSize: 13, height: 1.4),
+                                decoration: null))),
+                    const SizedBox(width: 8),
+                    Obx(() => SizedBox(
+                        height: 39,
+                        child: OutlinedButton(
+                            onPressed:
+                                btnEnabled.value ? selectInstallPath : null,
+                            child: Text(
+                                centerLabel('更改', translate('Change Path')))))),
+                  ]),
+                  ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: controller,
+                      builder: (_, value, __) =>
+                          InstallDirectoryWarning(directoryPath: value.text)),
+                  const SizedBox(height: 16),
+                  _option(
+                      desktopicon,
+                      centerLabel(
+                          '创建桌面快捷方式', translate('Create desktop icon'))),
+                  const SizedBox(height: 9),
+                  _option(
+                      startmenu,
+                      centerLabel('创建开始菜单快捷方式',
+                          translate('Create start menu shortcuts'))),
+                  const SizedBox(height: 9),
+                  _option(
+                      printer,
+                      centerLabel(
+                          '安装远程打印机', translate('Install {$appName} Printer'))),
+                  const SizedBox(height: 18),
+                  Wrap(spacing: 4, runSpacing: 4, children: [
+                    Text(
+                        centerLabel(
+                            '点击“同意并安装”即表示接受', translate('agreement_tip')),
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: theme.colorScheme.onSurfaceVariant)),
+                    InkWell(
+                        onTap: () => launchUrlString(
+                            'https://rustdesk.com/privacy.html'),
+                        child: Text(
+                            centerLabel('最终用户许可协议',
+                                translate('End-user license agreement')),
+                            style: TextStyle(fontSize: 12, color: accent))),
+                  ]),
+                  const SizedBox(height: 18),
+                  Obx(() => showProgress.value
+                      ? const LinearProgressIndicator()
+                      : const Divider()),
+                  const SizedBox(height: 18),
+                  _actions(context),
+                ])),
+      )),
+    );
   }
 
   Future<void> install() async {

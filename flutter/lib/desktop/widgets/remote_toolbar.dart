@@ -22,9 +22,21 @@ import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import '../../common/shared_state.dart';
 import './popup_menu.dart';
+import 'center_label.dart';
+import 'device_center.dart';
+import 'session_toolbar.dart';
 import './kb_layout_type_chooser.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/common/widgets/custom_scale_base.dart';
+
+bool get _textToolbar => isWindows && !kUseCompatibleUiMode;
+
+bool toolbarDockingEnabled() {
+  const key = kOptionAllowMultiEdgeToolbarDock;
+  final value = bind.mainGetLocalOption(key: key);
+  if (_textToolbar && value.isEmpty && !isOptionFixed(key)) return true;
+  return option2bool(key, value);
+}
 
 enum _ToolbarEdge { top, right, bottom, left }
 
@@ -252,6 +264,7 @@ class ToolbarState {
 
   ToolbarState() {
     _pin = RxBool(false);
+    if (_textToolbar) return;
     final s = bind.getLocalFlutterOption(k: kOptionRemoteMenubarState);
     if (s.isEmpty) {
       return;
@@ -472,11 +485,6 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   // (collapsed handle vs expanded toolbar). Updated after every layout pass.
   final _toolbarSize = Rxn<Size>();
   final _toolbarKey = GlobalKey(debugLabel: 'remote_toolbar_root');
-  // When false (default), the toolbar stays on the top edge and the drag
-  // handle just slides it horizontally — preserving long-standing UX while
-  // still fixing the bug where dragging only moved the handle. When true,
-  // the user has opted into multi-edge docking with nearest-edge snap.
-  // Kept in sync after settings-triggered rebuilds.
   final _multiEdgeEnabled = false.obs;
   final _dockingOptionsInitialized = false.obs;
   bool _pendingDockingOptionSync = false;
@@ -511,11 +519,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     }
     final dragEpoch = _dragEpoch;
 
-    // Use the canonical helper so the option's documented default semantics
-    // apply (allow-* prefix => default false). Keeping it raw-string would
-    // diverge from how _OptionCheckBox displays the same key.
-    final multiEdgeEnabled =
-        mainGetLocalBoolOptionSync(kOptionAllowMultiEdgeToolbarDock);
+    final multiEdgeEnabled = toolbarDockingEnabled();
     final cached = _cachedToolbarDockingOptions(widget.ffi.sessionId);
     if (cached == null && pi.isSet.isFalse) {
       return;
@@ -628,8 +632,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     super.initState();
 
     final cached = _cachedToolbarDockingOptions(widget.ffi.sessionId);
-    final multiEdgeEnabled =
-        mainGetLocalBoolOptionSync(kOptionAllowMultiEdgeToolbarDock);
+    final multiEdgeEnabled = toolbarDockingEnabled();
     final shouldResetToTop =
         cached != null && cached.multiEdgeEnabled && !multiEdgeEnabled;
     if (cached != null && !shouldResetToTop) {
@@ -645,6 +648,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       widget.state.init(widget.ffi.sessionId);
     });
 
+    if (_textToolbar) return;
     _debouncerHide = Debouncer<int>(
       Duration(milliseconds: 5000),
       onChanged: _debouncerHideProc,
@@ -678,7 +682,8 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   @override
   dispose() {
     ++_dockingOptionSyncSerial;
-    widget.onEnterOrLeaveImageCleaner(identityHashCode(this));
+    if (!_textToolbar)
+      widget.onEnterOrLeaveImageCleaner(identityHashCode(this));
     super.dispose();
   }
 
@@ -712,7 +717,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         alignment: _alignmentForEdge(edge, _fraction.value),
         child: KeyedSubtree(
           key: _toolbarKey,
-          child: collapse.isFalse
+          child: _textToolbar || collapse.isFalse
               ? _buildToolbar(context, edge, isHorizontal)
               : _buildDraggableCollapse(context, edge, isHorizontal),
         ),
@@ -747,7 +752,9 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
     // right. The current orientation may differ from the preview orientation
     // (e.g. dragging a top-docked toolbar toward the left edge), so swap the
     // long/short axes when previewing a different orientation.
-    final previewSize = _toolbarSizeForEdge(edge, measured);
+    final previewSize = _textToolbar && measured != null
+        ? measured
+        : _toolbarSizeForEdge(edge, measured);
     return Align(
       alignment: _alignmentForEdge(edge, fraction),
       child: Container(
@@ -764,37 +771,36 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
   Widget _buildDraggableCollapse(
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
+    final borderRadius = _collapseHandleBorderRadius(edge);
+    final handle = _DraggableShowHide(
+      id: widget.id,
+      ffi: widget.ffi,
+      sessionId: widget.ffi.sessionId,
+      dragging: _dragging,
+      fraction: _fraction,
+      edge: _edge,
+      previewEdge: _previewEdge,
+      previewFraction: _previewFraction,
+      toolbarSize: _toolbarSize,
+      markDragEpoch: _markToolbarDragEpoch,
+      syncDockingOptionsAfterDragIfNeeded: _syncDockingOptionsAfterDragIfNeeded,
+      isHorizontal: isHorizontal,
+      multiEdgeEnabled: _multiEdgeEnabled.value,
+      toolbarState: widget.state,
+      setFullscreen: _setFullscreen,
+      setMinimize: _minimize,
+      borderRadius: borderRadius,
+    );
+    if (_textToolbar) return handle;
     return Obx(() {
-      if (collapse.isFalse && _dragging.isFalse) {
-        triggerAutoHide();
-      }
-      final borderRadius = _collapseHandleBorderRadius(edge);
+      if (collapse.isFalse && _dragging.isFalse) triggerAutoHide();
       return Offstage(
         offstage: _dragging.isTrue,
         child: Material(
           elevation: _ToolbarTheme.elevation,
           shadowColor: MyTheme.color(context).shadow,
           borderRadius: borderRadius,
-          child: _DraggableShowHide(
-            id: widget.id,
-            ffi: widget.ffi,
-            sessionId: widget.ffi.sessionId,
-            dragging: _dragging,
-            fraction: _fraction,
-            edge: _edge,
-            previewEdge: _previewEdge,
-            previewFraction: _previewFraction,
-            toolbarSize: _toolbarSize,
-            markDragEpoch: _markToolbarDragEpoch,
-            syncDockingOptionsAfterDragIfNeeded:
-                _syncDockingOptionsAfterDragIfNeeded,
-            isHorizontal: isHorizontal,
-            multiEdgeEnabled: _multiEdgeEnabled.value,
-            toolbarState: widget.state,
-            setFullscreen: _setFullscreen,
-            setMinimize: _minimize,
-            borderRadius: borderRadius,
-          ),
+          child: handle,
         ),
       );
     });
@@ -803,7 +809,7 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
   Widget _buildToolbar(
       BuildContext context, _ToolbarEdge edge, bool isHorizontal) {
     final List<Widget> toolbarItems = [];
-    toolbarItems.add(_PinMenu(state: widget.state));
+    if (!_textToolbar) toolbarItems.add(_PinMenu(state: widget.state));
     toolbarItems.add(Obx(() {
       final privacyModeState = PrivacyModeState.find(widget.id);
       if ((privacyModeState.isEmpty ||
@@ -856,6 +862,30 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
       toolbarItems.add(_VoiceCallMenu(id: widget.id, ffi: widget.ffi));
     }
     if (!isWeb) toolbarItems.add(_RecordMenu());
+    if (_textToolbar) {
+      final full = stateGlobal.fullscreen.value;
+      toolbarItems.addAll([
+        SessionTool(
+            full
+                ? centerLabel('退出全屏', translate('Exit Fullscreen'))
+                : centerLabel('全屏', translate('Fullscreen')),
+            onPressed: () => _setFullscreen(!full)),
+        if (full) SessionTool(translate('Minimize'), onPressed: _minimize),
+      ]);
+      return Theme(
+        data: themeData(),
+        child: CenterTheme(
+            child: SessionToolbar(
+          edge: _alignmentForEdge(edge, .5),
+          folded: collapse.value,
+          dragging: _dragging.value,
+          onFold: (value) => collapse.value = value,
+          grip: _buildDraggableCollapse(context, edge, isHorizontal),
+          children: toolbarItems,
+          end: _CloseMenu(id: widget.id, ffi: widget.ffi),
+        )),
+      );
+    }
     toolbarItems.add(_CloseMenu(id: widget.id, ffi: widget.ffi));
     final toolbarBorderRadius = BorderRadius.all(Radius.circular(4.0));
     // innerAxis: how the toolbar icons themselves flow.
@@ -914,7 +944,16 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
         style: ButtonStyle(
           minimumSize: MaterialStatePropertyAll(Size(64, 32)),
           textStyle: MaterialStatePropertyAll(
-            TextStyle(fontWeight: FontWeight.normal),
+            _textToolbar
+                ? const TextStyle(
+                    fontFamily: 'Segoe UI',
+                    fontFamilyFallback: [
+                      'Microsoft YaHei UI',
+                      'Microsoft YaHei'
+                    ],
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400)
+                : const TextStyle(fontWeight: FontWeight.normal),
           ),
           shape: MaterialStatePropertyAll(RoundedRectangleBorder(
               borderRadius:
@@ -1026,6 +1065,10 @@ class _MainMonitorSwitchButton extends StatelessWidget {
       if (cycle.total < 2) return const Offstage();
       final label = cycle.label;
 
+      if (_textToolbar) {
+        return SessionTool(centerLabel('切屏 $label', cycle.tooltip),
+            tooltip: cycle.tooltip, onPressed: cycle.next);
+      }
       return _IconMenuButton(
         tooltip: cycle.tooltip,
         color: _ToolbarTheme.blueColor,
@@ -1086,6 +1129,7 @@ class _MonitorMenu extends StatelessWidget {
     final child = showMonitorsToolbar
         ? buildMultiMonitorMenu(context)
         : Obx(() => buildMonitorMenu(context));
+    if (_textToolbar) return child;
     final quarterTurns = _monitorMenuQuarterTurns(edge);
     if (quarterTurns == 0) return child;
     return RotatedBox(
@@ -1112,6 +1156,11 @@ class _MonitorMenu extends StatelessWidget {
   }
 
   Widget buildMultiMonitorMenu(BuildContext context) {
+    if (_textToolbar && !_isHorizontalEdge(edge)) {
+      return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: buildMonitorList(context, true));
+    }
     return Row(children: buildMonitorList(context, true));
   }
 
@@ -1160,6 +1209,14 @@ class _MonitorMenu extends StatelessWidget {
           RxInt display = CurrentDisplayState.find(id);
 
           final isAllMonitors = i == kAllDisplayValue;
+          if (_textToolbar && isMulti) {
+            return SessionTool(
+                isAllMonitors
+                    ? centerLabel('全部', translate('All monitors'))
+                    : centerLabel('屏幕 ${i + 1}', '#${i + 1}'),
+                active: display.value == i,
+                onPressed: () => onPressed(i, pi, isMulti));
+          }
           final width = SimpleWrapper<double>(0);
           Widget? monitorsIcon;
           if (isAllMonitors) {
@@ -1830,62 +1887,36 @@ class _DisplayMenuState extends State<_DisplayMenu> {
 
   viewStyle({required RxInt customPercent}) {
     return futureBuilder(
-        future: toolbarViewStyle(context, widget.id, widget.ffi),
+        future: toolbarViewStyle(context, widget.id, widget.ffi,
+            onCustomApplied: () {
+          // The native session write can finish after the menu's next frame.
+          if (mounted) setState(() {});
+        }),
         hasData: (data) {
-          final v = data as List<TRadioMenu<String>>;
-          final bool isCustomSelected = v.isNotEmpty
-              ? v.first.groupValue == kRemoteViewStyleCustom
-              : false;
+          final options = data as List<TRadioMenu<String>>;
+          final custom = options.isNotEmpty &&
+              options.first.groupValue == kRemoteViewStyleCustom;
           return Column(children: [
-            ...v.map((e) {
-              final isCustom = e.value == kRemoteViewStyleCustom;
-              final child =
-                  isCustom ? Text(translate('Scale custom')) : e.child;
-              // Whether the current selection is already custom
-              final bool isGroupCustomSelected =
-                  e.groupValue == kRemoteViewStyleCustom;
-              // Keep menu open when switching INTO custom so the slider is visible immediately
-              final bool keepOpenForThisItem =
-                  isCustom && !isGroupCustomSelected;
-              return RdoMenuButton<String>(
-                  value: e.value,
-                  groupValue: e.groupValue,
-                  onChanged: (value) {
-                    // Perform the original change
-                    e.onChanged?.call(value);
-                    // Only force a rebuild when we keep the menu open to reveal the slider
-                    if (keepOpenForThisItem) {
-                      setState(() {});
-                    }
-                  },
-                  child: child,
+            for (final option in options)
+              RdoMenuButton<String>(
+                  value: option.value,
+                  groupValue: option.groupValue,
+                  onChanged: option.onChanged,
+                  child: option.child,
                   ffi: ffi,
-                  // When entering custom, keep submenu open to show the slider controls
-                  closeOnActivate: !keepOpenForThisItem);
-            }).toList(),
-            // Only show a divider when custom is NOT selected
-            if (!isCustomSelected) Divider(),
-            _customControlsIfCustomSelected(
-                onChanged: (v) => customPercent.value = v),
+                  closeOnActivate:
+                      custom || option.value != kRemoteViewStyleCustom),
+            if (!custom) Divider(),
+            AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                child: custom
+                    ? _CustomScaleMenuControls(
+                        ffi: ffi, onChanged: (v) => customPercent.value = v)
+                    : const SizedBox.shrink()),
           ]);
         });
-  }
-
-  Widget _customControlsIfCustomSelected({ValueChanged<int>? onChanged}) {
-    return futureBuilder(future: () async {
-      final current = await bind.sessionGetViewStyle(sessionId: ffi.sessionId);
-      return current == kRemoteViewStyleCustom;
-    }(), hasData: (data) {
-      final isCustom = data as bool;
-      return AnimatedSwitcher(
-        duration: Duration(milliseconds: 220),
-        switchInCurve: Curves.easeOut,
-        switchOutCurve: Curves.easeIn,
-        child: isCustom
-            ? _CustomScaleMenuControls(ffi: ffi, onChanged: onChanged)
-            : SizedBox.shrink(),
-      );
-    });
   }
 
   scrollStyle(_IconSubmenuButtonState state, ColorScheme colorScheme) {
@@ -3067,6 +3098,24 @@ class _IconMenuButtonState extends State<_IconMenuButton> {
 
   @override
   Widget build(BuildContext context) {
+    if (_textToolbar && widget.topLevel) {
+      final label = switch (widget.tooltip) {
+        'Mobile Actions' => '手机操作',
+        'Text chat' => '聊天',
+        'Waiting' => '取消呼叫',
+        'Start session recording' => '录制',
+        'Stop session recording' => '停止录制',
+        'Close' => '断开',
+        _ => translate(widget.tooltip),
+      };
+      final hint = translate(widget.tooltip);
+      return SessionTool(centerLabel(label, hint),
+          tooltip: hint,
+          active: widget.tooltip == 'Mobile Actions' &&
+              widget.color == _ToolbarTheme.blueColor,
+          danger: widget.color == _ToolbarTheme.redColor,
+          onPressed: widget.onPressed);
+    }
     assert(widget.assetName != null || widget.icon != null);
     final icon = widget.icon ??
         SvgPicture.asset(
@@ -3152,6 +3201,31 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
 
   @override
   Widget build(BuildContext context) {
+    if (_textToolbar) {
+      final label = switch (widget.tooltip) {
+        'Select Monitor' => '显示器',
+        'Control Actions' => '控制',
+        'Display Settings' => '画面',
+        'Keyboard Settings' => '键盘',
+        'Chat' => '聊天',
+        'Voice call' => '通话中',
+        _ => translate(widget.tooltip),
+      };
+      final hint = translate(widget.tooltip);
+      final constraints = widget.tooltip == 'Display Settings'
+          ? _displayMenuConstraints(context)
+          : null;
+      return SessionTool(centerLabel(label, hint),
+          tooltip: hint,
+          active: widget.tooltip == 'Voice call',
+          menuStyle:
+              widget.menuStyle ?? _ToolbarTheme.defaultMenuStyle(context),
+          menuBuilder: () => widget
+              .menuChildrenGetter(this)
+              .map((child) => _buildPointerTrackWidget(child, widget.ffi,
+                  constraints: constraints))
+              .toList());
+    }
     assert(widget.svg != null || widget.icon != null);
     final icon = widget.icon ??
         SvgPicture.asset(
@@ -3193,7 +3267,18 @@ class _IconSubmenuButtonState extends State<_IconSubmenuButton> {
   }
 }
 
-class _SubmenuButton extends StatelessWidget {
+// SubmenuButton opens on hover, then toggles closed on the same mouse click.
+// Keep it open over its label so the pointer can reach the choices.
+class _HoverMenuController extends MenuController {
+  bool hovered = false;
+
+  @override
+  void close() {
+    if (!hovered) super.close();
+  }
+}
+
+class _SubmenuButton extends StatefulWidget {
   final List<Widget> menuChildren;
   final Widget? child;
   final FFI ffi;
@@ -3205,12 +3290,24 @@ class _SubmenuButton extends StatelessWidget {
   }) : super(key: key);
 
   @override
+  State<_SubmenuButton> createState() => _SubmenuButtonState();
+}
+
+class _SubmenuButtonState extends State<_SubmenuButton> {
+  final _controller = _HoverMenuController();
+
+  @override
   Widget build(BuildContext context) {
+    final modern = _textToolbar;
+    final constraints = modern ? _displayMenuConstraints(context) : null;
     return SubmenuButton(
-      key: key,
-      child: child,
-      menuChildren:
-          menuChildren.map((e) => _buildPointerTrackWidget(e, ffi)).toList(),
+      controller: modern ? _controller : null,
+      onHover: modern ? (hovered) => _controller.hovered = hovered : null,
+      child: widget.child,
+      menuChildren: widget.menuChildren
+          .map((e) => _buildPointerTrackWidget(e, widget.ffi,
+              constraints: constraints))
+          .toList(),
       menuStyle: _ToolbarTheme.defaultMenuStyle(context),
     );
   }
@@ -3428,8 +3525,33 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
     return winner;
   }
 
+  RenderBox? _stage;
+  Size? _horizontalSize, _verticalSize;
+
+  Size _previewBounds(_ToolbarEdge edge, Size available) {
+    final measured = _isHorizontalEdge(edge) ? _horizontalSize : _verticalSize;
+    if (measured != null) {
+      return BoxConstraints.loose(available).constrain(measured);
+    }
+    return _toolbarSizeForEdge(edge, _dragToolbarSize);
+  }
+
   void _ensureDragGrabOffset(Offset cursor) {
     if (_dragGrabOffset != null) return;
+    if (_textToolbar) {
+      final root = context.findAncestorStateOfType<_RemoteToolbarState>();
+      _stage = root?.context.findRenderObject() as RenderBox?;
+      _horizontalSize = SessionToolbar.measure(context, Axis.horizontal);
+      _verticalSize = SessionToolbar.measure(context, Axis.vertical);
+      final box = root?._toolbarKey.currentContext?.findRenderObject();
+      if (box is RenderBox && box.hasSize) {
+        _dragGrabOffset = box.globalToLocal(cursor);
+        _dragLongAxisGrabOffset =
+            widget.isHorizontal ? _dragGrabOffset?.dx : _dragGrabOffset?.dy;
+        widget.toolbarSize.value = box.size;
+        return;
+      }
+    }
     final mediaSize = MediaQueryData.fromView(View.of(context)).size;
     final toolbarSize =
         _toolbarSizeForEdge(widget.edge.value, widget.toolbarSize.value);
@@ -3455,11 +3577,14 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
 
   void _updatePreview(Offset cursor) {
     _ensureDragGrabOffset(cursor);
-    final mediaSize = MediaQueryData.fromView(View.of(context)).size;
+    final mediaSize =
+        _stage?.size ?? MediaQueryData.fromView(View.of(context)).size;
+    cursor = _stage?.globalToLocal(cursor) ?? cursor;
     final winner = _nearestToolbarEdge(cursor, mediaSize);
     widget.previewEdge.value = winner;
 
-    final toolbarSize = _toolbarSizeForEdge(winner, _dragToolbarSize);
+    final toolbarSize = _previewBounds(winner, mediaSize);
+    if (_textToolbar) widget.toolbarSize.value = toolbarSize;
     final grabOffset = _dragGrabOffsetForEdge(winner, toolbarSize);
     final double frac;
     if (winner == _ToolbarEdge.top || winner == _ToolbarEdge.bottom) {
@@ -3490,6 +3615,7 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
     _dragGrabOffset = null;
     _dragLongAxisGrabOffset = null;
     _dragToolbarSize = null;
+    _stage = null;
   }
 
   void _commitPreview() {
@@ -3539,12 +3665,35 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
         // floats away from the top while dragging and the toolbar looks
         // unmoored. When multi-edge is on we need 2D drag for snap-to-edge.
         axis: widget.multiEdgeEnabled ? null : Axis.horizontal,
-        child: Icon(
-          widget.isHorizontal ? Icons.drag_indicator : Icons.drag_handle,
-          size: 20,
-          color: MyTheme.color(context).drag_indicator,
-        ),
-        feedback: widget,
+        child: _textToolbar
+            ? MouseRegion(
+                cursor: SystemMouseCursors.move,
+                child: Tooltip(
+                    message: centerLabel('拖动工具栏', 'Drag toolbar'),
+                    child: SizedBox(
+                        width: widget.isHorizontal ? 24 : 42,
+                        height: widget.isHorizontal ? 32 : 22,
+                        child: Icon(
+                            widget.isHorizontal
+                                ? Icons.drag_indicator
+                                : Icons.drag_handle,
+                            color: context.subtle,
+                            size: 18))))
+            : Icon(
+                widget.isHorizontal ? Icons.drag_indicator : Icons.drag_handle,
+                size: 20,
+                color: MyTheme.color(context).drag_indicator,
+              ),
+        feedback: _textToolbar
+            ? Material(
+                elevation: 4,
+                borderRadius: BorderRadius.circular(8),
+                color: context.selectedFill,
+                child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: Icon(Icons.drag_indicator,
+                        size: 18, color: context.selectedInk)))
+            : widget,
         onDragStarted: () {
           widget.markDragEpoch();
           final pointerDown = _lastPointerDown;
@@ -3567,6 +3716,7 @@ class _DraggableShowHideState extends State<_DraggableShowHide> {
 
   @override
   Widget build(BuildContext context) {
+    if (_textToolbar) return _buildDraggable(context);
     final ButtonStyle buttonStyle = ButtonStyle(
       minimumSize: MaterialStateProperty.all(const Size(0, 0)),
       padding: MaterialStateProperty.all(EdgeInsets.zero),
@@ -3697,8 +3847,15 @@ class InputModeMenu {
 
 _menuDismissCallback(FFI ffi) => ffi.inputModel.refreshMousePos();
 
-Widget _buildPointerTrackWidget(Widget child, FFI? ffi) {
-  return Listener(
+// Leave room on either side for a cascading menu, even at high DPI.
+BoxConstraints _displayMenuConstraints(BuildContext context) {
+  final width = MediaQuery.sizeOf(context).width / 3 - 12;
+  return BoxConstraints(maxWidth: width < 190 ? 190 : width);
+}
+
+Widget _buildPointerTrackWidget(Widget child, FFI? ffi,
+    {BoxConstraints? constraints}) {
+  final tracked = Listener(
     onPointerHover: (PointerHoverEvent e) => {
       if (ffi != null) {ffi.inputModel.lastMousePos = e.position}
     },
@@ -3706,6 +3863,9 @@ Widget _buildPointerTrackWidget(Widget child, FFI? ffi) {
       child: child,
     ),
   );
+  return constraints == null
+      ? tracked
+      : ConstrainedBox(constraints: constraints, child: tracked);
 }
 
 class EdgeThicknessControl extends StatelessWidget {

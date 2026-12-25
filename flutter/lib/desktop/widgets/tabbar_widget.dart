@@ -1,3 +1,4 @@
+import 'device_center.dart';
 import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -242,6 +243,9 @@ class DesktopTab extends StatefulWidget {
   final bool showMaximize;
   final bool showClose;
   final Widget Function(Widget pageView)? pageViewBuilder;
+
+  /// Custom desktop chrome still needs the native window lifecycle below.
+  final WidgetBuilder? layoutBuilder;
   // Right click tab menu
   final TabMenuBuilder? tabMenuBuilder;
   final Widget? tail;
@@ -268,6 +272,7 @@ class DesktopTab extends StatefulWidget {
     this.showMaximize = true,
     this.showClose = true,
     this.pageViewBuilder,
+    this.layoutBuilder,
     this.tabMenuBuilder,
     this.tail,
     this.onWindowCloseButton,
@@ -523,6 +528,8 @@ class _DesktopTabState extends State<DesktopTab>
 
   @override
   Widget build(BuildContext context) {
+    final layout = widget.layoutBuilder;
+    if (layout != null) return layout(context);
     return Column(children: [
       Obx(() {
         if (stateGlobal.showTabBar.isTrue &&
@@ -625,7 +632,9 @@ class _DesktopTabState extends State<DesktopTab>
                           });
                         }
                       }
-                    : (isIncomingHomePage ? () {} : null), // Keep tap recognizer for Windows touch.
+                    : (isIncomingHomePage
+                        ? () {}
+                        : null), // Keep tap recognizer for Windows touch.
                 onPanStart: (_) => startDragging(isMainWindow),
                 onPanCancel: () {
                   // We want to disable dragging of the tab area in the tab bar.
@@ -1296,6 +1305,19 @@ class _ActionIconState extends State<ActionIcon> {
 
   @override
   Widget build(BuildContext context) {
+    final glyph = CenterTheme.active(context)
+        ? switch (widget.message) {
+            'Minimize' => CenterGlyph.min,
+            'Maximize' => CenterGlyph.max,
+            'Close' => CenterGlyph.x,
+            _ => null,
+          }
+        : null;
+    final size = glyph == null
+        ? widget.boxSize
+        : context.narrow
+            ? 30.0
+            : 37.0;
     return Tooltip(
       message: widget.message != null ? translate(widget.message!) : "",
       waitDuration: const Duration(seconds: 1),
@@ -1307,23 +1329,32 @@ class _ActionIconState extends State<ActionIcon> {
         onTap: widget.onTap,
         onTapDown: widget.onTapDown,
         child: SizedBox(
-          height: widget.boxSize,
-          width: widget.boxSize,
-          child: widget.onTap == null
-              ? Icon(
-                  widget.icon,
-                  color: Colors.grey,
-                  size: widget.iconSize,
-                )
-              : Obx(
-                  () => Icon(
-                    widget.icon,
-                    color: hover.value && widget.isClose
-                        ? Colors.white
-                        : MyTheme.tabbar(context).unSelectedIconColor,
-                    size: widget.iconSize,
-                  ),
-                ),
+          height: size,
+          width: size,
+          child: glyph != null
+              ? Center(child: Obx(() {
+                  final hovered = hover.value;
+                  return glyph.icon(
+                      size: 15,
+                      color: hovered && widget.isClose
+                          ? Colors.white
+                          : context.tone(0xffa2afbb, 0xff576f81));
+                }))
+              : widget.onTap == null
+                  ? Icon(
+                      widget.icon,
+                      color: Colors.grey,
+                      size: widget.iconSize,
+                    )
+                  : Obx(
+                      () => Icon(
+                        widget.icon,
+                        color: hover.value && widget.isClose
+                            ? Colors.white
+                            : MyTheme.tabbar(context).unSelectedIconColor,
+                        size: widget.iconSize,
+                      ),
+                    ),
         ),
       ),
     );

@@ -1,3 +1,5 @@
+import '../../desktop/widgets/center_label.dart';
+import '../../desktop/widgets/device_center.dart';
 import 'dart:async';
 import 'dart:collection';
 
@@ -66,6 +68,74 @@ RxList<RxString> get obslist => [peerSearchText, peerSort].obs;
 
 final peerSearchTextController =
     TextEditingController(text: peerSearchText.value);
+
+Widget peerLoginPrompt(BuildContext context, String event, VoidCallback login) {
+  final button =
+      ElevatedButton(onPressed: login, child: Text(translate('Login')));
+  if (!CenterTheme.active(context)) return Center(child: button);
+  return _emptyDevices(context, event, loginButton: button);
+}
+
+Widget _emptyDevices(BuildContext context, String event,
+    {Widget? loginButton}) {
+  final signedOut = loginButton != null;
+  final (icon, title, description) = switch (event) {
+    LoadEvent.favorite => (CenterGlyph.star, '暂无收藏设备', '可在设备菜单中添加收藏'),
+    LoadEvent.lan => (CenterGlyph.globe, '未发现局域网设备', '请确认对方已启用局域网发现，然后刷新'),
+    LoadEvent.addressBook => (
+        CenterGlyph.user,
+        signedOut ? '登录后查看地址簿' : '地址簿为空',
+        ''
+      ),
+    LoadEvent.group => (
+        CenterGlyph.grid,
+        signedOut ? '登录后查看设备组' : '暂无分组设备',
+        ''
+      ),
+    _ => (CenterGlyph.desk, '暂无最近连接', '通过 ID 连接后，设备会显示在这里'),
+  };
+  final detail = centerLabel(
+      description,
+      switch (event) {
+        LoadEvent.favorite => translate('empty_favorite_tip'),
+        LoadEvent.lan => translate('empty_lan_tip'),
+        LoadEvent.recent => translate('empty_recent_tip'),
+        _ => '',
+      });
+  return Center(
+      child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+                width: 52,
+                height: 52,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                    color: context.selectedFill,
+                    borderRadius: BorderRadius.circular(16)),
+                child: icon.icon(size: 27, color: context.selectedInk)),
+            const SizedBox(height: 14),
+            Text(
+                centerLabel(
+                    title,
+                    translate(signedOut
+                        ? (event == LoadEvent.addressBook
+                            ? 'Address book'
+                            : 'Group')
+                        : 'Empty')),
+                style:
+                    const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+            if (detail.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(detail,
+                  style: TextStyle(fontSize: 13, color: context.subtle))
+            ],
+            if (loginButton != null) ...[
+              const SizedBox(height: 18),
+              SizedBox(width: 116, child: loginButton)
+            ]
+          ])));
+}
 
 class _PeersView extends StatefulWidget {
   final Peers peers;
@@ -187,6 +257,9 @@ class _PeersViewState extends State<_PeersView>
       child: Consumer<Peers>(builder: (context, peers, child) {
         if (peers.peers.isEmpty) {
           gFFI.peerTabModel.setCurrentTabCachedPeers([]);
+          if (CenterTheme.active(context)) {
+            return _emptyDevices(context, peers.loadEvent);
+          }
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -263,33 +336,43 @@ class _PeersViewState extends State<_PeersView>
             // We should avoid too many rebuilds. Win10(Some machines) on Flutter 3.19.6.
             // Continuous rebuilds of `ListView.builder` will cause memory leak.
             // Simple demo can reproduce this issue.
-            final Widget child = Obx(() => stateGlobal.isPortrait.isTrue
-                ? ListView.builder(
-                    itemCount: peers.length,
-                    itemBuilder: (BuildContext context, int index) {
-                      return buildOnePeer(peers[index], true).marginOnly(
-                          top: index == 0 ? 0 : space / 2, bottom: space / 2);
-                    },
-                  )
-                : peerCardUiType.value == PeerUiType.list
+            final center = CenterTheme.active(context);
+            final Widget child = Obx(() => center &&
+                    peerCardUiType.value == PeerUiType.grid &&
+                    !stateGlobal.isPortrait.value
+                ? DeviceGrid(
+                    count: peers.length,
+                    controller: _scrollController,
+                    builder: (_, index) => buildOnePeer(peers[index], true))
+                : stateGlobal.isPortrait.isTrue
                     ? ListView.builder(
-                        controller: _scrollController,
                         itemCount: peers.length,
                         itemBuilder: (BuildContext context, int index) {
-                          return buildOnePeer(peers[index], false).marginOnly(
-                              right: space,
+                          return buildOnePeer(peers[index], true).marginOnly(
                               top: index == 0 ? 0 : space / 2,
                               bottom: space / 2);
                         },
                       )
-                    : DynamicGridView.builder(
-                        gridDelegate: SliverGridDelegateWithWrapping(
-                            mainAxisSpacing: space / 2,
-                            crossAxisSpacing: space),
-                        itemCount: peers.length,
-                        itemBuilder: (BuildContext context, int index) {
-                          return buildOnePeer(peers[index], false);
-                        }));
+                    : peerCardUiType.value == PeerUiType.list
+                        ? ListView.builder(
+                            controller: _scrollController,
+                            itemCount: peers.length,
+                            itemBuilder: (BuildContext context, int index) {
+                              return buildOnePeer(peers[index], false)
+                                  .marginOnly(
+                                      right: space,
+                                      top: index == 0 ? 0 : space / 2,
+                                      bottom: space / 2);
+                            },
+                          )
+                        : DynamicGridView.builder(
+                            gridDelegate: SliverGridDelegateWithWrapping(
+                                mainAxisSpacing: space / 2,
+                                crossAxisSpacing: space),
+                            itemCount: peers.length,
+                            itemBuilder: (BuildContext context, int index) {
+                              return buildOnePeer(peers[index], false);
+                            }));
 
             if (updateEvent == UpdateEvent.load) {
               _curPeers.clear();

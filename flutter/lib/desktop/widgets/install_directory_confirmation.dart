@@ -38,7 +38,7 @@ Future<bool> _showDirectoryDialog(BuildContext context, String message,
     {bool isError = false}) async {
   final confirmed = await showDialog<bool>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => desktopDialogTheme(AlertDialog(
       scrollable: true,
       title: Text(translate(isError ? 'Error' : 'Warning')),
       content: SelectableText(message),
@@ -50,7 +50,7 @@ Future<bool> _showDirectoryDialog(BuildContext context, String message,
           dialogButton('Continue',
               onPressed: () => Navigator.of(dialogContext).pop(true)),
       ],
-    ),
+    )),
   );
   return confirmed == true;
 }

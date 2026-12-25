@@ -34,6 +34,7 @@ import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
 import 'mobile/pages/view_camera_page.dart';
 import 'mobile/pages/terminal_page.dart';
+import 'desktop/widgets/device_center.dart';
 import 'desktop/pages/remote_page.dart' as desktop_remote;
 import 'desktop/pages/file_manager_page.dart' as desktop_file_manager;
 import 'desktop/pages/view_camera_page.dart' as desktop_view_camera;
@@ -752,7 +753,7 @@ Future<void> windowOnTop(int? id) async {
   }
 }
 
-typedef DialogBuilder = CustomAlertDialog Function(
+typedef DialogBuilder = Widget Function(
     StateSetter setState, void Function([dynamic]) close, BuildContext context);
 
 class Dialog<T> {
@@ -826,6 +827,7 @@ class OverlayDialogManager {
 
   Future<T?> show<T>(DialogBuilder builder,
       {bool clickMaskDismiss = false,
+      bool customLayer = false,
       bool backDismiss = false,
       String? tag,
       bool useAnimation = true,
@@ -860,6 +862,11 @@ class OverlayDialogManager {
     }
 
     dialog.entry = OverlayEntry(builder: (context) {
+      // Desktop dialogs can own their barrier to keep the title bar usable.
+      if (customLayer) {
+        return StatefulBuilder(builder: (context, setState) =>
+            builder(setState, close, context));
+      }
       bool innerClicked = false;
       return Listener(
           onPointerUp: (_) {
@@ -904,6 +911,25 @@ class OverlayDialogManager {
         if (onCancel != null) {
           onCancel();
         }
+      }
+
+      if (_centerDialogs) {
+        return CustomAlertDialog(
+            onCancel: showCancel ? cancel : null,
+            content: SizedBox(
+                width: 300,
+                child: Row(children: [
+                  const SizedBox.square(
+                      dimension: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  const SizedBox(width: 15),
+                  Expanded(child: Text(translate(text))),
+                  if (showCancel)
+                    IconButton(
+                        tooltip: translate('Cancel'),
+                        onPressed: cancel,
+                        icon: CenterGlyph.x.icon(size: 18)),
+                ])));
       }
 
       return CustomAlertDialog(
@@ -1055,6 +1081,39 @@ void showToast(String text,
   });
 }
 
+bool get _centerDialogs => isWindows && !kUseCompatibleUiMode;
+
+Widget desktopDialogTheme(Widget dialog) {
+  if (!_centerDialogs) return dialog;
+  return CenterTheme(child: Builder(builder: (context) {
+    final base = Theme.of(context);
+    final text = base.textTheme.bodyMedium;
+    return Theme(
+        data: base.copyWith(
+          visualDensity: VisualDensity.standard,
+          dialogTheme: DialogTheme(
+              backgroundColor: base.cardColor,
+              surfaceTintColor: Colors.transparent,
+              elevation: 16,
+              shadowColor: Colors.black45,
+              titleTextStyle:
+                  text?.copyWith(fontSize: 19, fontWeight: FontWeight.w600),
+              contentTextStyle: text,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side:
+                      BorderSide(color: context.tone(0xff394855, 0xffdbe4e9)))),
+          outlinedButtonTheme: OutlinedButtonThemeData(
+              style: base.outlinedButtonTheme.style?.copyWith(
+                  minimumSize: const WidgetStatePropertyAll(Size(78, 40)))),
+          elevatedButtonTheme: ElevatedButtonThemeData(
+              style: base.elevatedButtonTheme.style?.copyWith(
+                  minimumSize: const WidgetStatePropertyAll(Size(82, 40)))),
+        ),
+        child: dialog);
+  }));
+}
+
 // TODO
 // - Remove argument "contentPadding", no need for it, all should look the same.
 // - Remove "required" for argument "content". See simple confirm dialog "delete peer", only title and actions are used. No need to "content: SizedBox.shrink()".
@@ -1115,7 +1174,8 @@ class CustomAlertDialog extends StatelessWidget {
         }
         return KeyEventResult.ignored;
       },
-      child: AlertDialog(
+      child: desktopDialogTheme(AlertDialog(
+          insetPadding: _centerDialogs ? const EdgeInsets.all(16) : null,
           scrollable: true,
           title: title,
           content: ConstrainedBox(
@@ -1123,11 +1183,19 @@ class CustomAlertDialog extends StatelessWidget {
             child: content,
           ),
           actions: actions,
-          titlePadding: titlePadding ?? MyTheme.dialogTitlePadding(),
-          contentPadding:
-              MyTheme.dialogContentPadding(actions: actions is List),
-          actionsPadding: MyTheme.dialogActionsPadding(),
-          buttonPadding: MyTheme.dialogButtonPadding),
+          titlePadding: titlePadding ??
+              (_centerDialogs
+                  ? const EdgeInsets.fromLTRB(26, 23, 26, 0)
+                  : MyTheme.dialogTitlePadding()),
+          contentPadding: _centerDialogs
+              ? EdgeInsets.fromLTRB(26, title == null ? 24 : 16, 26, 22)
+              : MyTheme.dialogContentPadding(actions: actions is List),
+          actionsPadding: _centerDialogs
+              ? const EdgeInsets.fromLTRB(20, 0, 21, 22)
+              : MyTheme.dialogActionsPadding(),
+          buttonPadding: _centerDialogs
+              ? const EdgeInsets.symmetric(horizontal: 5)
+              : MyTheme.dialogButtonPadding)),
     );
   }
 }
@@ -1343,6 +1411,23 @@ Widget msgboxIcon(String type) {
     iconData = Icons.info;
   }
   if (iconData != null) {
+    if (_centerDialogs) {
+      final symbol = iconData;
+      return Builder(builder: (context) {
+        final error = symbol == Icons.cancel;
+        final color =
+            error ? context.tone(0xffff9097, 0xffb73340) : context.selectedInk;
+        return Container(
+            width: 42,
+            height: 42,
+            margin: const EdgeInsetsDirectional.only(end: 14),
+            decoration: BoxDecoration(
+                color: error ? color.withOpacity(.12) : context.selectedFill,
+                borderRadius: BorderRadius.circular(12)),
+            child: Icon(error ? Icons.error_outline_rounded : symbol,
+                size: 23, color: color));
+      });
+    }
     return Icon(iconData, size: 50, color: _msgboxColor(type))
         .marginOnly(right: 16);
   }
@@ -1373,6 +1458,8 @@ Widget msgboxContent(String type, String title, String text) {
   }
 
   return Row(
+    crossAxisAlignment:
+        _centerDialogs ? CrossAxisAlignment.start : CrossAxisAlignment.center,
     children: [
       msgboxIcon(type),
       Expanded(
@@ -1381,14 +1468,16 @@ Widget msgboxContent(String type, String title, String text) {
           children: [
             Text(
               translate(title),
-              style: TextStyle(fontSize: 21),
+              style: _centerDialogs
+                  ? const TextStyle(fontSize: 19, fontWeight: FontWeight.w600)
+                  : TextStyle(fontSize: 21),
             ).marginOnly(bottom: 10),
             createDialogContent(translateText(text)),
           ],
         ),
       ),
     ],
-  ).marginOnly(bottom: 12);
+  ).marginOnly(bottom: _centerDialogs ? 0 : 12);
 }
 
 void msgBoxCommon(OverlayDialogManager dialogManager, String title,
@@ -3054,6 +3143,9 @@ Widget dialogButton(String text,
     TextStyle? style,
     ButtonStyle? buttonStyle}) {
   if (isDesktop || isWebDesktop) {
+    if (_centerDialogs && ['OK', 'Cancel', 'Retry'].contains(text)) {
+      icon = null;
+    }
     if (isOutline) {
       return icon == null
           ? OutlinedButton(

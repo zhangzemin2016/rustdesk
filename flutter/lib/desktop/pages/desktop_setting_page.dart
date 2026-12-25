@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import '../widgets/center_network_dialog.dart';
+import '../widgets/center_settings.dart';
+import '../widgets/device_center.dart';
+import '../widgets/center_label.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +32,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
+import 'package:flutter_hbb/utils/multi_window_manager.dart';
 
 const double _kTabWidth = 200;
 const double _kTabHeight = 42;
@@ -59,11 +64,16 @@ enum SettingsTabKey {
   display,
   account,
   printer,
+  input,
+  audio,
+  files,
   about,
 }
 
 class DesktopSettingPage extends StatefulWidget {
   final SettingsTabKey initialTabkey;
+  static final _center =
+      isWindows && !bind.isIncomingOnly() && !kUseCompatibleUiMode;
   static final List<SettingsTabKey> tabKeys = [
     if (bind.mainGetBuildinOption(key: kOptionHideGeneralSetting) != 'Y')
       SettingsTabKey.general,
@@ -72,15 +82,22 @@ class DesktopSettingPage extends StatefulWidget {
         !bind.isDisableSettings() &&
         bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) != 'Y')
       SettingsTabKey.safety,
+    if (_center) ...[
+      SettingsTabKey.display,
+      SettingsTabKey.input,
+      SettingsTabKey.audio,
+      SettingsTabKey.files,
+    ],
     if (!bind.isDisableSettings() &&
         bind.mainGetBuildinOption(key: kOptionHideNetworkSetting) != 'Y')
       SettingsTabKey.network,
-    if (!bind.isIncomingOnly()) SettingsTabKey.display,
-    if (!bind.isDisableAccount()) SettingsTabKey.account,
+    if (!_center && !bind.isIncomingOnly()) SettingsTabKey.display,
+    if (!_center && !bind.isDisableAccount()) SettingsTabKey.account,
     if (isWindows &&
         !bind.isDisableSettings() &&
         bind.mainGetBuildinOption(key: kOptionHideRemotePrinterSetting) != 'Y')
       SettingsTabKey.printer,
+    if (_center && !bind.isDisableAccount()) SettingsTabKey.account,
     SettingsTabKey.about,
   ];
 
@@ -196,6 +213,27 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           settingTabs.add(_TabInfo(tab, 'Security',
               Icons.enhanced_encryption_outlined, Icons.enhanced_encryption));
           break;
+        case SettingsTabKey.input:
+          settingTabs.add(_TabInfo(
+              tab,
+              centerLabel('键盘与鼠标', 'Keyboard & mouse'),
+              Icons.keyboard_outlined,
+              Icons.keyboard));
+          break;
+        case SettingsTabKey.audio:
+          settingTabs.add(_TabInfo(
+              tab,
+              centerLabel('音频与录制', 'Audio & recording'),
+              Icons.mic_none,
+              Icons.mic));
+          break;
+        case SettingsTabKey.files:
+          settingTabs.add(_TabInfo(
+              tab,
+              centerLabel('文件与剪贴板', 'Files & clipboard'),
+              Icons.folder_outlined,
+              Icons.folder));
+          break;
         case SettingsTabKey.network:
           settingTabs
               .add(_TabInfo(tab, 'Network', Icons.link_outlined, Icons.link));
@@ -230,6 +268,11 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
           break;
         case SettingsTabKey.safety:
           children.add(const _Safety());
+          break;
+        case SettingsTabKey.input:
+        case SettingsTabKey.audio:
+        case SettingsTabKey.files:
+          children.add(_Display(section: tab));
           break;
         case SettingsTabKey.network:
           children.add(const _Network());
@@ -277,6 +320,53 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (CenterTheme.active(context)) {
+      final slim = context.narrow;
+      final installed = bind.mainIsInstalled();
+      return Padding(
+          padding: context.centerInsets,
+          child: Column(children: [
+            Row(children: [
+              Text(translate('Settings'), style: context.pageTitle),
+              const Spacer(),
+              Container(
+                  decoration: BoxDecoration(
+                      color: context.tone(0xff1b2630, 0xfff2f6f8),
+                      borderRadius: BorderRadius.circular(7)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  child: Row(children: [
+                    CenterGlyph.desk.icon(
+                        size: 16, color: context.tone(0xffa9bcc8, 0xff344b5a)),
+                    const SizedBox(width: 7),
+                    Text(
+                        installed
+                            ? centerLabel(
+                                'Windows · 已安装', 'Windows · Installed')
+                            : centerLabel(
+                                'Windows · 免安装', 'Windows · Portable'),
+                        style: TextStyle(
+                            color: context.tone(0xffa9bcc8, 0xff344b5a),
+                            fontSize: 12))
+                  ])),
+            ]),
+            SizedBox(height: context.compact ? 16 : 21),
+            Expanded(
+                child: _buildBlock(children: [
+              SizedBox(
+                  width: slim ? 136 : 157,
+                  child: _listView(tabs: _settingTabs())),
+              SizedBox(width: slim ? 12 : 18),
+              const VerticalDivider(width: 1),
+              SizedBox(width: slim ? 16 : 24),
+              Expanded(
+                  child: PageView(
+                      controller: controller,
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: _children())),
+            ])),
+          ]));
+    }
     return Scaffold(
       backgroundColor: Theme.of(context).colorScheme.background,
       body: _buildBlock(
@@ -356,6 +446,55 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
   Widget _listItem({required _TabInfo tab}) {
     return Obx(() {
       bool selected = tab.key == selectedTab.value;
+      if (CenterTheme.active(context)) {
+        final color = selected
+            ? context.selectedInk
+            : context.tone(0xffb2c1ce, 0xff576f81);
+        final glyph = switch (tab.key) {
+          SettingsTabKey.general => CenterGlyph.sliders,
+          SettingsTabKey.safety => CenterGlyph.shield,
+          SettingsTabKey.display => CenterGlyph.desk,
+          SettingsTabKey.input => CenterGlyph.keyboard,
+          SettingsTabKey.audio => CenterGlyph.volume,
+          SettingsTabKey.files => CenterGlyph.folder,
+          SettingsTabKey.network => CenterGlyph.globe,
+          SettingsTabKey.printer => CenterGlyph.printer,
+          SettingsTabKey.account => CenterGlyph.user,
+          SettingsTabKey.about => CenterGlyph.info,
+        };
+        final label = switch (tab.key) {
+          SettingsTabKey.display => centerLabel('远程画面', translate(tab.label)),
+          SettingsTabKey.printer => centerLabel('远程打印', translate(tab.label)),
+          SettingsTabKey.account => centerLabel('账号', translate(tab.label)),
+          SettingsTabKey.input ||
+          SettingsTabKey.audio ||
+          SettingsTabKey.files =>
+            tab.label,
+          _ => translate(tab.label),
+        };
+        return Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Material(
+                color: selected ? context.selectedFill : Colors.transparent,
+                borderRadius: BorderRadius.circular(9),
+                child: InkWell(
+                    borderRadius: BorderRadius.circular(9),
+                    onTap: () => controller.jumpToPage(
+                        DesktopSettingPage.tabKeys.indexOf(tab.key)),
+                    child: SizedBox(
+                        height: context.compact ? 36 : 42,
+                        child: Row(children: [
+                          const SizedBox(width: 11),
+                          glyph.icon(size: 18, color: color),
+                          SizedBox(width: context.narrow ? 9 : 12),
+                          Expanded(
+                              child: Text(label,
+                                  maxLines: 2,
+                                  style: TextStyle(
+                                      fontSize: context.narrow ? 13 : 14,
+                                      color: color))),
+                        ])))));
+      }
       return SizedBox(
         width: _kTabWidth,
         height: _kTabHeight,
@@ -398,7 +537,13 @@ class _DesktopSettingPageState extends State<DesktopSettingPage>
 //#region pages
 
 class _General extends StatefulWidget {
-  const _General({Key? key}) : super(key: key);
+  final SettingsTabKey section;
+  final List<Widget> sessionOptions;
+  const _General(
+      {Key? key,
+      this.section = SettingsTabKey.general,
+      this.sessionOptions = const []})
+      : super(key: key);
 
   @override
   State<_General> createState() => _GeneralState();
@@ -412,6 +557,57 @@ class _GeneralState extends State<_General> {
 
   @override
   Widget build(BuildContext context) {
+    if (CenterTheme.active(context)) {
+      if (widget.section == SettingsTabKey.input) {
+        return keyboardShortcuts();
+      }
+      if (widget.section == SettingsTabKey.audio) {
+        return Column(children: [
+          CenterGroup(centerLabel('音频', translate('Audio')), [
+            if (!bind.isOutgoingOnly()) audio(context),
+            ...widget.sessionOptions
+          ]),
+          record(context)
+        ]);
+      }
+      if (widget.section == SettingsTabKey.network) {
+        return CenterGroup(centerLabel('连接方式', 'Connection methods'), [
+          ..._connectionMethods(context),
+          if (bind.mainGetBuildinOption(key: kOptionHideWebSocketSetting) !=
+              'Y')
+            Tooltip(
+                message:
+                    '${translate('websocket_tip')}\n\n${translate('server-oss-not-support-tip')}',
+                child: _OptionCheckBox(
+                    context, 'Use WebSocket', kOptionAllowWebSocket)),
+        ]);
+      }
+      if (widget.section == SettingsTabKey.files) {
+        return _clipboardSync();
+      }
+      if (widget.section == SettingsTabKey.display) {
+        return CenterGroup(centerLabel('本机画面采集', 'Local screen capture'), [
+          _OptionCheckBox(
+              context, 'Capture screen using DirectX', kOptionDirectxCapture),
+          wallpaper()
+        ]);
+      }
+      return ListView(padding: const EdgeInsets.only(bottom: 22), children: [
+        theme(),
+        _connectionOptions(),
+        service(),
+        if (!bind.isCustomClient())
+          CenterGroup(centerLabel('软件更新', 'Software updates'), [
+            _OptionCheckBox(context, 'Check for software update on startup',
+                kOptionEnableCheckUpdate,
+                isServer: false),
+            if (bind.mainIsInstalled())
+              _OptionCheckBox(context, 'Auto update', kOptionAllowAutoUpdate),
+          ]),
+        mcpServer(),
+        other(),
+      ]);
+    }
     final scrollController = ScrollController();
     final showMcpServer = !isWeb && !bind.isIncomingOnly();
     return ListView(
@@ -434,7 +630,8 @@ class _GeneralState extends State<_General> {
         if (showMcpServer) mcpServer(),
         if (!bind.isIncomingOnly()) keyboardShortcuts(),
       ],
-    ).marginOnly(bottom: _kListViewBottomMargin);
+    ).marginOnly(
+        bottom: CenterTheme.active(context) ? 0 : _kListViewBottomMargin);
   }
 
   Widget keyboardShortcuts() {
@@ -444,7 +641,9 @@ class _GeneralState extends State<_General> {
     // hidden — both are meaningless without an active matcher.
     return StatefulBuilder(builder: (context, setLocalState) {
       final enabled = ShortcutModel.isEnabled();
-      return _Card(title: 'Keyboard shortcuts', children: [
+      final center = CenterTheme.active(context);
+      final options = <Widget>[
+        if (center) _unicodeInput(),
         _OptionCheckBox(
           context,
           'Enable keyboard shortcuts in remote session',
@@ -471,7 +670,15 @@ class _GeneralState extends State<_General> {
           ),
           _ShortcutsConfigureRow(),
         ],
-      ]);
+      ];
+      if (center)
+        return Column(children: [
+          for (final (index, option) in options.indexed) ...[
+            if (index > 0) const Divider(height: 1),
+            option
+          ]
+        ]);
+      return _Card(title: 'Keyboard shortcuts', children: options);
     });
   }
 
@@ -483,6 +690,18 @@ class _GeneralState extends State<_General> {
     }
 
     final isOptFixed = isOptionFixed(kCommConfKeyTheme);
+    if (CenterTheme.active(context)) {
+      return CenterGroup(centerLabel('外观', 'Appearance'), [
+        CenterRow(
+            translate('Theme'),
+            CenterChoices({
+              'light': centerLabel('浅色', translate('Light')),
+              'dark': centerLabel('深色', translate('Dark')),
+              'system': centerLabel('跟随系统', translate('Follow System')),
+            }, current, isOptFixed ? null : onChanged)),
+        CenterRow(centerLabel('显示语言', translate('Language')), language()),
+      ]);
+    }
     return _Card(title: 'Theme', children: [
       _Radio<String>(context,
           value: 'light',
@@ -515,40 +734,85 @@ class _GeneralState extends State<_General> {
         return const Offstage();
       }
 
+      void changeService() async {
+        serviceBtnEnabled.value = false;
+        await start_service(serviceStop.value);
+        // enable the button after 1 second
+        Future.delayed(const Duration(seconds: 1), () {
+          serviceBtnEnabled.value = true;
+        });
+      }
+
+      if (CenterTheme.active(context)) {
+        final stopped = serviceStop.value;
+        return CenterGroup(centerLabel('本机服务', translate('Service')), [
+          CenterRow(
+              centerLabel('远程连接服务', 'Remote access service'),
+              OutlinedButton(
+                  onPressed: serviceBtnEnabled.value ? changeService : null,
+                  child: Text(stopped
+                      ? centerLabel('启动服务', translate('Start service'))
+                      : centerLabel('停止服务', translate('Stop service')))),
+              note: stopped
+                  ? centerLabel(
+                      '已停止，无法接收远程连接', translate('Service is not running'))
+                  : centerLabel(
+                      '运行中，可接收远程连接', 'Running, ready for connections')),
+        ]);
+      }
       return _Card(title: 'Service', children: [
-        _Button(serviceStop.value ? 'Start' : 'Stop', () {
-          () async {
-            serviceBtnEnabled.value = false;
-            await start_service(serviceStop.value);
-            // enable the button after 1 second
-            Future.delayed(const Duration(seconds: 1), () {
-              serviceBtnEnabled.value = true;
-            });
-          }();
-        }, enabled: serviceBtnEnabled.value)
+        _Button(serviceStop.value ? 'Start' : 'Stop', changeService,
+            enabled: serviceBtnEnabled.value)
       ]);
     });
   }
 
+  Widget _connectionOptions() =>
+      CenterGroup(centerLabel('连接与窗口', 'Connections & windows'), [
+        _OptionCheckBox(
+            context, 'Open connection in new tab', kOptionOpenNewConnInTabs,
+            isServer: false),
+        _OptionCheckBox(context, 'Confirm before closing multiple tabs',
+            kOptionEnableConfirmClosingTabs,
+            isServer: false),
+        _OptionCheckBox(context, 'allow-remote-toolbar-docking-any-edge',
+            kOptionAllowMultiEdgeToolbarDock,
+            isServer: false,
+            optGetter: toolbarDockingEnabled,
+            optSetter: (key, enabled) => bind.mainSetLocalOption(
+                key: key, value: enabled ? 'Y' : 'N'),
+            update: (_) => reloadAllWindows()),
+        _OptionCheckBox(context, 'keep-awake-during-outgoing-sessions-label',
+            kOptionKeepAwakeDuringOutgoingSessions,
+            isServer: false),
+      ]);
+
+  Widget _unicodeInput() =>
+      _OptionCheckBox(context, 'Enable Unicode input', kOptionAllowUnicodeInput,
+          isServer: false,
+          trailing: const InfoTooltipIcon(tipKey: 'unicode-input-tip'));
+
+  Widget _clipboardSync() => Tooltip(
+      message: translate('sync-clipboard-between-sessions-tip'),
+      child: _OptionCheckBox(context, 'Sync clipboard between sessions',
+          kOptionAllowSyncClipboardBetweenSessions,
+          isServer: false));
   Widget other() {
     final incomingOnly = bind.isIncomingOnly();
     final outgoingOnly = bind.isOutgoingOnly();
     final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
-    (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
+        (isMacOS &&
+            bind.mainIsInstalled() &&
+            bind.mainIsInstalledDaemon(prompt: false) &&
+            !bind.isCustomClient());
     final children = <Widget>[
-      if (!isWeb && isWindows && !incomingOnly)
-        _OptionCheckBox(
-          context,
-          'Enable Unicode input',
-          kOptionAllowUnicodeInput,
-          isServer: false,
-          trailing: const InfoTooltipIcon(tipKey: 'unicode-input-tip'),
-        ),
-      if (!isWeb && !incomingOnly)
+      if (!isWeb && isWindows && !incomingOnly && !CenterTheme.active(context))
+        _unicodeInput(),
+      if (!isWeb && !incomingOnly && !CenterTheme.active(context))
         _OptionCheckBox(context, 'Confirm before closing multiple tabs',
             kOptionEnableConfirmClosingTabs,
             isServer: false),
-      if (!incomingOnly)
+      if (!incomingOnly && !CenterTheme.active(context))
         _OptionCheckBox(
           context,
           'allow-remote-toolbar-docking-any-edge',
@@ -558,16 +822,17 @@ class _GeneralState extends State<_General> {
             reloadAllWindows();
           },
         ),
-      if (!isWeb && !outgoingOnly)
+      if (!isWeb && !outgoingOnly && !CenterTheme.active(context))
         _OptionCheckBox(context, 'Adaptive bitrate', kOptionEnableAbr),
-      if (!isWeb) wallpaper(),
+      if (!isWeb && !CenterTheme.active(context)) wallpaper(),
       if (!isWeb && !incomingOnly) ...[
-        _OptionCheckBox(
-          context,
-          'Open connection in new tab',
-          kOptionOpenNewConnInTabs,
-          isServer: false,
-        ),
+        if (!CenterTheme.active(context))
+          _OptionCheckBox(
+            context,
+            'Open connection in new tab',
+            kOptionOpenNewConnInTabs,
+            isServer: false,
+          ),
         Tooltip(
           message: translate('port-forward-mux-tip'),
           child: _OptionCheckBox(
@@ -610,61 +875,39 @@ class _GeneralState extends State<_General> {
             ),
           ),
       ],
-      if (!isWeb && !bind.isCustomClient())
+      if (!isWeb && !bind.isCustomClient() && !CenterTheme.active(context))
         _OptionCheckBox(
           context,
           'Check for software update on startup',
           kOptionEnableCheckUpdate,
           isServer: false,
         ),
-      if (showAutoUpdate)
+      if (showAutoUpdate &&
+          (!CenterTheme.active(context) || bind.isCustomClient()))
         _OptionCheckBox(
           context,
           'Auto update',
           kOptionAllowAutoUpdate,
           isServer: true,
         ),
-      if (isWindows && !outgoingOnly)
+      if (isWindows && !outgoingOnly && !CenterTheme.active(context))
         _OptionCheckBox(
           context,
           'Capture screen using DirectX',
           kOptionDirectxCapture,
         ),
-      if (!isWeb && !incomingOnly) ...[
-        _OptionCheckBox(
-          context,
-          'Enable TCP hole punching',
-          kOptionEnableTcpPunch,
-          isServer: false,
-        ),
-        _OptionCheckBox(
-          context,
-          'Enable UDP hole punching',
-          kOptionEnableUdpPunch,
-          isServer: false,
-        ),
-        _OptionCheckBox(
-          context,
-          'Enable IPv6 P2P connection',
-          kOptionEnableIpv6Punch,
-          isServer: false,
-        ),
-      ],
-      if (!incomingOnly) ...webrtcOptions(context),
-      if (!isWeb && !incomingOnly)
-        Tooltip(
-          message: translate('sync-clipboard-between-sessions-tip'),
-          child: _OptionCheckBox(
-            context,
-            'Sync clipboard between sessions',
-            kOptionAllowSyncClipboardBetweenSessions,
-            isServer: false,
-          ),
-        ),
+      if (!isWeb &&
+          !incomingOnly &&
+          (!CenterTheme.active(context) ||
+              !DesktopSettingPage.tabKeys.contains(SettingsTabKey.network)))
+        ..._connectionMethods(context),
+      if (isWeb && !incomingOnly) ...webrtcOptions(context),
+      if (!isWeb && !incomingOnly && !CenterTheme.active(context))
+        _clipboardSync(),
     ];
 
     // Add client-side wakelock option for desktop platforms
-    if (!bind.isIncomingOnly()) {
+    if (!bind.isIncomingOnly() && !CenterTheme.active(context)) {
       children.add(_OptionCheckBox(
         context,
         'keep-awake-during-outgoing-sessions-label',
@@ -733,23 +976,27 @@ class _GeneralState extends State<_General> {
   }
 
   Widget mcpServer() {
-    return _Card(title: 'MCP server', children: [
-      Tooltip(
-        message: translate('mcp-server-tip'),
-        child: _OptionCheckBox(
-          context,
-          'Enable MCP server',
-          kOptionEnableMcpServer,
-          isServer: false,
-          update: (_) async {
-            await McpServerManager.instance.sync();
-            if (mounted) setState(() {});
-          },
-        ),
-      ),
-      if (mainGetLocalBoolOptionSync(kOptionEnableMcpServer))
-        const _McpConnectionInfo(),
-    ]);
+    return _Card(
+        title: CenterTheme.active(context)
+            ? centerLabel('工具', 'Tools')
+            : 'MCP server',
+        children: [
+          Tooltip(
+            message: translate('mcp-server-tip'),
+            child: _OptionCheckBox(
+              context,
+              'Enable MCP server',
+              kOptionEnableMcpServer,
+              isServer: false,
+              update: (_) async {
+                await McpServerManager.instance.sync();
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+          if (mainGetLocalBoolOptionSync(kOptionEnableMcpServer))
+            const _McpConnectionInfo(),
+        ]);
   }
 
   Widget wallpaper() {
@@ -816,7 +1063,17 @@ class _GeneralState extends State<_General> {
       return const Offstage();
     }
 
-    builder(devices, currentDevice, setDevice) {
+    Widget builder(List<String> devices, String currentDevice,
+        AudioINputSetDevice setDevice) {
+      if (CenterTheme.active(context)) {
+        return CenterRow(
+            centerLabel('音频输入设备', translate('Audio Input Device')),
+            CenterSelect(
+                {for (final name in devices) name: name}, currentDevice, (key) {
+              setDevice(key);
+              setState(() {});
+            }));
+      }
       final child = ComboBox(
         keys: devices,
         values: devices,
@@ -853,79 +1110,106 @@ class _GeneralState extends State<_General> {
       String root_dir = map['root_dir']!;
       bool root_dir_exists = map['root_dir_exists']!;
       bool user_dir_exists = map['user_dir_exists']!;
-      return _Card(title: 'Recording', children: [
-        if (!bind.isOutgoingOnly())
-          _OptionCheckBox(context, 'Automatically record incoming sessions',
-              kOptionAllowAutoRecordIncoming),
-        if (!bind.isIncomingOnly())
-          _OptionCheckBox(context, 'Automatically record outgoing sessions',
-              kOptionAllowAutoRecordOutgoing,
-              isServer: false),
-        if (showRootDir && !bind.isOutgoingOnly())
-          Row(
-            children: [
-              Text(
-                  '${translate(bind.isIncomingOnly() ? "Directory" : "Incoming")}:'),
-              Expanded(
-                child: GestureDetector(
-                    onTap: root_dir_exists
-                        ? () => launchUrl(Uri.file(root_dir))
-                        : null,
-                    child: Text(
-                      root_dir,
-                      softWrap: true,
-                      style: root_dir_exists
-                          ? const TextStyle(
-                              decoration: TextDecoration.underline)
-                          : null,
-                    )).marginOnly(left: 10),
-              ),
-            ],
-          ).marginOnly(left: _kContentHMargin),
-        if (!(showRootDir && bind.isIncomingOnly()))
-          Row(
-            children: [
-              Text(
-                  '${translate((showRootDir && !bind.isOutgoingOnly()) ? "Outgoing" : "Directory")}:'),
-              Expanded(
-                child: GestureDetector(
-                    onTap: user_dir_exists
+      Future<void> changeDirectory() async {
+        String? initialDirectory;
+        if (await Directory.fromUri(Uri.directory(user_dir)).exists()) {
+          initialDirectory = user_dir;
+        }
+        String? selectedDirectory = await FilePicker.platform
+            .getDirectoryPath(initialDirectory: initialDirectory);
+        if (selectedDirectory != null) {
+          await bind.mainSetLocalOption(
+              key: kOptionVideoSaveDirectory, value: selectedDirectory);
+          if (mounted) setState(() {});
+        }
+      }
+
+      final center = CenterTheme.active(context);
+      return _Card(
+          title: center
+              ? centerLabel('会话录制', translate('Recording'))
+              : 'Recording',
+          children: [
+            if (!bind.isOutgoingOnly())
+              _OptionCheckBox(context, 'Automatically record incoming sessions',
+                  kOptionAllowAutoRecordIncoming),
+            if (!bind.isIncomingOnly())
+              _OptionCheckBox(context, 'Automatically record outgoing sessions',
+                  kOptionAllowAutoRecordOutgoing,
+                  isServer: false),
+            if (center) ...[
+              if (!(showRootDir && bind.isIncomingOnly()))
+                CenterRow(
+                    centerLabel('录像保存位置', translate('Directory')),
+                    OutlinedButton(
+                        onPressed: isOptionFixed(kOptionVideoSaveDirectory)
+                            ? null
+                            : changeDirectory,
+                        child: Text(centerLabel('更改目录', translate('Change')))),
+                    note: user_dir,
+                    onNoteTap: user_dir_exists
                         ? () => launchUrl(Uri.file(user_dir))
-                        : null,
-                    child: Text(
-                      user_dir,
-                      softWrap: true,
-                      style: user_dir_exists
-                          ? const TextStyle(
-                              decoration: TextDecoration.underline)
-                          : null,
-                    )).marginOnly(left: 10),
-              ),
-              ElevatedButton(
-                      onPressed: isOptionFixed(kOptionVideoSaveDirectory)
-                          ? null
-                          : () async {
-                              String? initialDirectory;
-                              if (await Directory.fromUri(
-                                      Uri.directory(user_dir))
-                                  .exists()) {
-                                initialDirectory = user_dir;
-                              }
-                              String? selectedDirectory =
-                                  await FilePicker.platform.getDirectoryPath(
-                                      initialDirectory: initialDirectory);
-                              if (selectedDirectory != null) {
-                                await bind.mainSetLocalOption(
-                                    key: kOptionVideoSaveDirectory,
-                                    value: selectedDirectory);
-                                setState(() {});
-                              }
-                            },
-                      child: Text(translate('Change')))
-                  .marginOnly(left: 5),
-            ],
-          ).marginOnly(left: _kContentHMargin),
-      ]);
+                        : null),
+              if (showRootDir && !bind.isOutgoingOnly())
+                CenterRow(
+                    centerLabel('系统录像保存位置', 'System recording directory'),
+                    OutlinedButton(
+                        onPressed: root_dir_exists
+                            ? () => launchUrl(Uri.file(root_dir))
+                            : null,
+                        child: Text(translate('Open'))),
+                    note: root_dir)
+            ] else ...[
+              if (showRootDir && !bind.isOutgoingOnly())
+                Row(
+                  children: [
+                    Text(
+                        '${translate(bind.isIncomingOnly() ? "Directory" : "Incoming")}:'),
+                    Expanded(
+                      child: GestureDetector(
+                          onTap: root_dir_exists
+                              ? () => launchUrl(Uri.file(root_dir))
+                              : null,
+                          child: Text(
+                            root_dir,
+                            softWrap: true,
+                            style: root_dir_exists
+                                ? const TextStyle(
+                                    decoration: TextDecoration.underline)
+                                : null,
+                          )).marginOnly(left: 10),
+                    ),
+                  ],
+                ).marginOnly(left: _kContentHMargin),
+              if (!(showRootDir && bind.isIncomingOnly()))
+                Row(
+                  children: [
+                    Text(
+                        '${translate((showRootDir && !bind.isOutgoingOnly()) ? "Outgoing" : "Directory")}:'),
+                    Expanded(
+                      child: GestureDetector(
+                          onTap: user_dir_exists
+                              ? () => launchUrl(Uri.file(user_dir))
+                              : null,
+                          child: Text(
+                            user_dir,
+                            softWrap: true,
+                            style: user_dir_exists
+                                ? const TextStyle(
+                                    decoration: TextDecoration.underline)
+                                : null,
+                          )).marginOnly(left: 10),
+                    ),
+                    ElevatedButton(
+                            onPressed: isOptionFixed(kOptionVideoSaveDirectory)
+                                ? null
+                                : changeDirectory,
+                            child: Text(translate('Change')))
+                        .marginOnly(left: 5),
+                  ],
+                ).marginOnly(left: _kContentHMargin),
+            ]
+          ]);
     });
   }
 
@@ -946,21 +1230,44 @@ class _GeneralState extends State<_General> {
         currentKey = defaultOptionLang;
       }
       final isOptFixed = isOptionFixed(kCommConfKeyLang);
+      Future<void> changeLanguage(String key) async {
+        await bind.mainSetLocalOption(key: kCommConfKeyLang, value: key);
+        if (isWeb) reloadCurrentWindow();
+        if (!isWeb) reloadAllWindows();
+        if (!isWeb) bind.mainChangeLanguage(lang: key);
+      }
+
+      if (CenterTheme.active(context)) {
+        final choices = Map.fromIterables(keys, values);
+        if (currentKey == defaultOptionLang) {
+          choices[defaultOptionLang] =
+              centerLabel('简体中文', translate('Default'));
+        }
+        return CenterSelect(
+            choices, currentKey, isOptFixed ? null : changeLanguage);
+      }
       return ComboBox(
         keys: keys,
         values: values,
         initialKey: currentKey,
-        onChanged: (key) async {
-          await bind.mainSetLocalOption(key: kCommConfKeyLang, value: key);
-          if (isWeb) reloadCurrentWindow();
-          if (!isWeb) reloadAllWindows();
-          if (!isWeb) bind.mainChangeLanguage(lang: key);
-        },
+        onChanged: changeLanguage,
         enabled: !isOptFixed,
       ).marginOnly(left: _kContentHMargin);
     });
   }
 
+  List<Widget> _connectionMethods(BuildContext context) => [
+        _OptionCheckBox(
+            context, 'Enable TCP hole punching', kOptionEnableTcpPunch,
+            isServer: false),
+        _OptionCheckBox(
+            context, 'Enable UDP hole punching', kOptionEnableUdpPunch,
+            isServer: false),
+        _OptionCheckBox(
+            context, 'Enable IPv6 P2P connection', kOptionEnableIpv6Punch,
+            isServer: false),
+        ...webrtcOptions(context),
+      ];
   // How long an already-connected relay is held back to give the direct WebRTC
   // attempt a chance to win. It only means anything while WebRTC is on, so it
   // follows the checkbox as an indented sub-option and is hidden outright when
@@ -1064,26 +1371,39 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
   Widget build(BuildContext context) {
     super.build(context);
     return SingleChildScrollView(
-        controller: scrollController,
-        child: Column(
-          children: [
-            _lock(locked, 'Unlock Security Settings', () {
-              locked = false;
-              setState(() => {});
-            }),
-            preventMouseKeyBuilder(
-              block: locked,
-              child: Column(children: [
-                permissions(context),
-                password(context),
-                _Card(title: '2FA', children: [tfa()]),
-                if (!isChangeIdDisabled())
-                  _Card(title: 'ID', children: [changeId()]),
-                more(context),
-              ]),
-            ),
-          ],
-        )).marginOnly(bottom: _kListViewBottomMargin);
+            controller: scrollController,
+            child: Column(
+              children: [
+                _lock(locked, 'Unlock Security Settings', () {
+                  locked = false;
+                  setState(() => {});
+                }),
+                preventMouseKeyBuilder(
+                  block: locked,
+                  child: Opacity(
+                      opacity: CenterTheme.active(context) && locked ? 0.62 : 1,
+                      child: Column(children: [
+                        if (CenterTheme.active(context)) ...[
+                          password(context),
+                          permissions(context),
+                          more(context),
+                          if (!isChangeIdDisabled())
+                            CenterGroup(centerLabel('设备标识', 'Device ID'),
+                                [CenterRow(translate('ID'), changeId())]),
+                        ] else ...[
+                          permissions(context),
+                          password(context),
+                          _Card(title: '2FA', children: [tfa()]),
+                          if (!isChangeIdDisabled())
+                            _Card(title: 'ID', children: [changeId()]),
+                          more(context),
+                        ]
+                      ])),
+                ),
+              ],
+            ))
+        .marginOnly(
+            bottom: CenterTheme.active(context) ? 0 : _kListViewBottomMargin);
   }
 
   Widget tfa() {
@@ -1108,27 +1428,35 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
         }
       }
 
-      final tfa = GestureDetector(
-        child: InkWell(
-          child: Obx(() => Row(
-                children: [
-                  Checkbox(
-                          value: has2fa.value,
-                          onChanged: enabled ? onChanged : null)
-                      .marginOnly(right: 5),
-                  Expanded(
-                      child: Text(
-                    translate('enable-2fa-title'),
-                    style:
-                        TextStyle(color: disabledTextColor(context, enabled)),
-                  ))
-                ],
-              )),
-        ),
-        onTap: () {
-          onChanged(!has2fa.value);
-        },
-      ).marginOnly(left: _kCheckBoxLeftMargin);
+      final tfa = CenterTheme.active(context)
+          ? Obx(() => CenterRow(
+              centerLabel('双重验证', translate('enable-2fa-title')),
+              OutlinedButton(
+                  onPressed: enabled ? () => onChanged(!has2fa.value) : null,
+                  child: Text(has2fa.value
+                      ? centerLabel('停用', translate('Disable'))
+                      : centerLabel('启用', translate('Enable'))))))
+          : GestureDetector(
+              child: InkWell(
+                child: Obx(() => Row(
+                      children: [
+                        Checkbox(
+                                value: has2fa.value,
+                                onChanged: enabled ? onChanged : null)
+                            .marginOnly(right: 5),
+                        Expanded(
+                            child: Text(
+                          translate('enable-2fa-title'),
+                          style: TextStyle(
+                              color: disabledTextColor(context, enabled)),
+                        ))
+                      ],
+                    )),
+              ),
+              onTap: () {
+                onChanged(!has2fa.value);
+              },
+            ).marginOnly(left: _kCheckBoxLeftMargin);
       if (!has2fa.value) {
         return tfa;
       }
@@ -1182,15 +1510,16 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
               child: _OptionCheckBox(context, "Enable trusted devices",
                   kOptionEnableTrustedDevices,
                   optSetter: (key, value) async {
-                try {
-                  await mainSetBoolOption(key, value);
-                } catch (error) {
-                  showToast(error.toString());
-                }
-              },
-                  enabled: !locked, update: (v) {
-                setState(() {});
-              }),
+                    try {
+                      await mainSetBoolOption(key, value);
+                    } catch (error) {
+                      showToast(error.toString());
+                    }
+                  },
+                  enabled: !locked,
+                  update: (v) {
+                    setState(() {});
+                  }),
             ),
           ),
           if (mainGetBoolOptionSync(kOptionEnableTrustedDevices))
@@ -1230,12 +1559,18 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     return ChangeNotifierProvider.value(
         value: gFFI.serverModel,
         child: Consumer<ServerModel>(builder: ((context, model, child) {
+          if (CenterTheme.active(context)) {
+            return OutlinedButton(
+                onPressed:
+                    !locked && model.connectStatus > 0 ? changeIdDialog : null,
+                child: Text(translate('Change ID')));
+          }
           return _Button('Change ID', changeIdDialog,
               enabled: !locked && model.connectStatus > 0);
         })));
   }
 
-  Widget permissions(context) {
+  Widget permissions(BuildContext context) {
     bool enabled = !locked;
     // Simple temp wrapper for PR check
     tmpWrapper() {
@@ -1265,66 +1600,89 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
           break;
       }
 
+      Future<void> changeAccess(String mode) async {
+        await bind.mainSetOption(key: kOptionAccessMode, value: mode);
+        setState(() {});
+      }
+
+      final controls = <Widget>[
+        _OptionCheckBox(context, 'Enable keyboard/mouse', kOptionEnableKeyboard,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(context, 'Enable clipboard', kOptionEnableClipboard,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(
+            context, 'Enable file transfer', kOptionEnableFileTransfer,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(context, 'Enable audio', kOptionEnableAudio,
+            enabled: enabled, fakeValue: fakeValue),
+        if (isWindows)
+          _OptionCheckBox(
+              context, 'Enable remote printer', kOptionEnableRemotePrinter,
+              enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(context, 'Enable camera', kOptionEnableCamera,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(context, 'Enable TCP tunneling', kOptionEnableTunnel,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(
+            context, 'Enable remote restart', kOptionEnableRemoteRestart,
+            enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(
+            context, 'Enable recording session', kOptionEnableRecordSession,
+            enabled: enabled, fakeValue: fakeValue),
+        if (isWindows)
+          _OptionCheckBox(
+              context, 'Enable blocking user input', kOptionEnableBlockInput,
+              enabled: enabled, fakeValue: fakeValue),
+        if (bind.mainSupportedPrivacyModeImpls() != '[]')
+          _OptionCheckBox(
+              context, 'Enable privacy mode', kOptionEnablePrivacyMode,
+              enabled: enabled, fakeValue: fakeValue),
+        _OptionCheckBox(context, 'Enable remote configuration modification',
+            kOptionAllowRemoteConfigModification,
+            enabled: enabled, fakeValue: fakeValue),
+      ];
+      if (CenterTheme.active(context)) {
+        return CenterGroup(centerLabel('访问权限', translate('Permissions')), [
+          CenterRow(
+              centerLabel('权限模式', 'Access mode'),
+              CenterSelect(
+                  {
+                    defaultOptionAccessMode:
+                        centerLabel('自定义', translate('Custom')),
+                    'full': centerLabel('完全访问', translate('Full Access')),
+                    'view': centerLabel('仅共享屏幕', translate('Screen Share'))
+                  },
+                  mode == _AccessMode.custom
+                      ? defaultOptionAccessMode
+                      : initialKey,
+                  enabled && !isOptionFixed(kOptionAccessMode)
+                      ? changeAccess
+                      : null)),
+          ...controls
+        ], suffix: [
+          Text(centerLabel('对方连接本机时', 'Incoming sessions'),
+              style: TextStyle(color: context.subtle, fontSize: 12))
+        ]);
+      }
       return _Card(title: 'Permissions', children: [
         ComboBox(
-            keys: [
+                keys: [
               defaultOptionAccessMode,
               'full',
               'view',
             ],
-            values: [
+                values: [
               translate('Custom'),
               translate('Full Access'),
               translate('Screen Share'),
             ],
-            enabled: enabled && !isOptionFixed(kOptionAccessMode),
-            initialKey: initialKey,
-            onChanged: (mode) async {
-              await bind.mainSetOption(key: kOptionAccessMode, value: mode);
-              setState(() {});
-            }).marginOnly(left: _kContentHMargin),
-        Column(
-          children: [
-            _OptionCheckBox(
-                context, 'Enable keyboard/mouse', kOptionEnableKeyboard,
-                enabled: enabled, fakeValue: fakeValue),
-            if (isWindows)
-              _OptionCheckBox(
-                  context, 'Enable remote printer', kOptionEnableRemotePrinter,
-                  enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(context, 'Enable clipboard', kOptionEnableClipboard,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(
-                context, 'Enable file transfer', kOptionEnableFileTransfer,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(context, 'Enable audio', kOptionEnableAudio,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(context, 'Enable camera', kOptionEnableCamera,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(context, 'Enable terminal', kOptionEnableTerminal,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(
-                context, 'Enable TCP tunneling', kOptionEnableTunnel,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(
-                context, 'Enable remote restart', kOptionEnableRemoteRestart,
-                enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(
-                context, 'Enable recording session', kOptionEnableRecordSession,
-                enabled: enabled, fakeValue: fakeValue),
-            if (isWindows)
-              _OptionCheckBox(context, 'Enable blocking user input',
-                  kOptionEnableBlockInput,
-                  enabled: enabled, fakeValue: fakeValue),
-            if (bind.mainSupportedPrivacyModeImpls() != '[]')
-              _OptionCheckBox(
-                  context, 'Enable privacy mode', kOptionEnablePrivacyMode,
-                  enabled: enabled, fakeValue: fakeValue),
-            _OptionCheckBox(context, 'Enable remote configuration modification',
-                kOptionAllowRemoteConfigModification,
-                enabled: enabled, fakeValue: fakeValue),
-          ],
-        ),
+                enabled: enabled && !isOptionFixed(kOptionAccessMode),
+                initialKey: initialKey,
+                onChanged: changeAccess)
+            .marginOnly(left: _kContentHMargin),
+        Column(children: controls)
       ]);
     }
 
@@ -1349,6 +1707,25 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
           bool permEnabled = model.verificationMethod != kUseTemporaryPassword;
           String currentValue =
               passwordValues[passwordKeys.indexOf(model.verificationMethod)];
+          Future<void> selectPassword(String key) async {
+            callback() async {
+              await model.setVerificationMethod(key);
+              await model.updatePasswordModel();
+            }
+
+            if (key == kUsePermanentPassword &&
+                (await bind.mainGetCommon(key: "permanent-password-set")) !=
+                    "true") {
+              if (isChangePermanentPasswordDisabled()) {
+                await callback();
+                return;
+              }
+              setPasswordDialog(notEmptyCallback: callback);
+            } else {
+              await callback();
+            }
+          }
+
           List<Widget> radios = passwordValues
               .map((value) => _Radio<String>(
                     context,
@@ -1357,28 +1734,8 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
                     label: value,
                     onChanged: locked
                         ? null
-                        : ((value) async {
-                            callback() async {
-                              await model.setVerificationMethod(
-                                  passwordKeys[passwordValues.indexOf(value)]);
-                              await model.updatePasswordModel();
-                            }
-
-                            if (value ==
-                                    passwordValues[passwordKeys
-                                        .indexOf(kUsePermanentPassword)] &&
-                                (await bind.mainGetCommon(
-                                        key: "permanent-password-set")) !=
-                                    "true") {
-                              if (isChangePermanentPasswordDisabled()) {
-                                await callback();
-                                return;
-                              }
-                              setPasswordDialog(notEmptyCallback: callback);
-                            } else {
-                              await callback();
-                            }
-                          }),
+                        : (value) => selectPassword(
+                            passwordKeys[passwordValues.indexOf(value)]),
                   ))
               .toList();
 
@@ -1457,6 +1814,59 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
           final usePassword = model.approveMode != 'click';
 
           final isApproveModeFixed = isOptionFixed(kOptionApproveMode);
+          if (CenterTheme.active(context)) {
+            return CenterGroup(centerLabel('连接验证', 'Connection verification'), [
+              CenterRow(
+                  centerLabel('接受连接的方式', 'Accept connections via'),
+                  CenterSelect(
+                      {
+                        defaultOptionApproveMode:
+                            centerLabel('密码或手动确认', modeValues[2]),
+                        'click': centerLabel('仅手动确认', modeValues[1]),
+                        'password': centerLabel('仅密码', modeValues[0])
+                      },
+                      modeInitialKey,
+                      locked || isApproveModeFixed
+                          ? null
+                          : (key) => model.setApproveMode(key))),
+              if (usePassword) ...[
+                CenterRow(
+                    centerLabel('密码类型', 'Password type'),
+                    CenterSelect({
+                      kUseTemporaryPassword:
+                          centerLabel('仅临时验证码', passwordValues[0]),
+                      kUsePermanentPassword:
+                          centerLabel('仅固定密码', passwordValues[1]),
+                      kUseBothPasswords: centerLabel('两者均可', passwordValues[2])
+                    }, model.verificationMethod,
+                        locked ? null : selectPassword)),
+                if (tmpEnabled) ...[
+                  CenterRow(
+                      centerLabel(
+                          '临时验证码长度', translate('One-time password length')),
+                      CenterSelect({
+                        for (final n in ['6', '8', '10'])
+                          n: centerLabel('$n 位', n)
+                      }, model.temporaryPasswordLength, onChanged)),
+                  CenterSwitch(
+                      centerLabel(
+                          '仅使用数字', translate('Numeric one-time password')),
+                      model.allowNumericOneTimePassword,
+                      isNumOPTChangable
+                          ? (_) => model.switchAllowNumericOneTimePassword()
+                          : null),
+                ],
+                if (permEnabled && !isChangePermanentPasswordDisabled())
+                  CenterRow(
+                      centerLabel('固定密码', translate('Permanent Password')),
+                      OutlinedButton(
+                          onPressed: locked ? null : () => setPasswordDialog(),
+                          child: Text(centerLabel(
+                              '设置密码', translate('Set permanent password'))))),
+              ],
+              tfa()
+            ]);
+          }
           return _Card(title: 'Password', children: [
             ComboBox(
               enabled: !locked && !isApproveModeFixed,
@@ -1490,24 +1900,28 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
 
   Widget more(BuildContext context) {
     bool enabled = !locked;
-    return _Card(title: 'Security', children: [
-      shareRdp(context, enabled),
-      _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
-          reverse: true, enabled: enabled),
-      ...directIp(context),
-      ipList(kOptionIpBlacklist),
-      ipList(kOptionWhitelist),
-      idWhitelist(),
-      ...autoDisconnect(context),
-      _OptionCheckBox(context, 'keep-awake-during-incoming-sessions-label',
-          kOptionKeepAwakeDuringIncomingSessions,
-          reverse: false, enabled: enabled),
-      if (bind.mainIsInstalled())
-        _OptionCheckBox(context, 'allow-only-conn-window-open-tip',
-            'allow-only-conn-window-open',
-            reverse: false, enabled: enabled),
-      if (bind.mainIsInstalled() && !isUnlockPinDisabled()) unlockPin()
-    ]);
+    return _Card(
+        title: CenterTheme.active(context)
+            ? centerLabel('访问限制', translate('Security'))
+            : 'Security',
+        children: [
+          shareRdp(context, enabled),
+          _OptionCheckBox(context, 'Deny LAN discovery', 'enable-lan-discovery',
+              reverse: true, enabled: enabled),
+          ...directIp(context),
+          ipList(kOptionWhitelist),
+          ipList(kOptionIpBlacklist),
+          idWhitelist(),
+          ...autoDisconnect(context),
+          _OptionCheckBox(context, 'keep-awake-during-incoming-sessions-label',
+              kOptionKeepAwakeDuringIncomingSessions,
+              reverse: false, enabled: enabled),
+          if (bind.mainIsInstalled())
+            _OptionCheckBox(context, 'allow-only-conn-window-open-tip',
+                'allow-only-conn-window-open',
+                reverse: false, enabled: enabled),
+          if (bind.mainIsInstalled() && !isUnlockPinDisabled()) unlockPin()
+        ]);
   }
 
   shareRdp(BuildContext context, bool enabled) {
@@ -1517,6 +1931,11 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     }
 
     bool value = bind.mainIsShareRdp();
+    if (CenterTheme.active(context))
+      return Offstage(
+          offstage: !(isWindows && bind.mainIsInstalled()),
+          child: CenterSwitch(translate('Enable RDP session sharing'), value,
+              enabled ? onChanged : null));
     return Offstage(
       offstage: !(isWindows && bind.mainIsInstalled()),
       child: GestureDetector(
@@ -1603,6 +2022,18 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     ];
   }
 
+  Widget _listEditor(
+          String label, String tip, RxBool active, VoidCallback? edit) =>
+      Tooltip(
+          message: translate(tip),
+          child: Obx(() => CenterRow(
+              label,
+              OutlinedButton(
+                  onPressed: edit,
+                  child: Text(centerLabel('编辑', translate('Edit')))),
+              note: active.value
+                  ? centerLabel('已启用', translate('Enabled'))
+                  : null)));
   Widget ipList(String option) {
     final isBlacklist = option == kOptionIpBlacklist;
     bool enabled = !locked;
@@ -1618,6 +2049,14 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
       }
 
       final isOptFixed = isOptionFixed(option);
+      if (CenterTheme.active(context))
+        return _listEditor(
+            isBlacklist
+                ? centerLabel('IP 黑名单', translate('Use IP blacklisting'))
+                : centerLabel('IP 白名单', translate('Use IP Whitelisting')),
+            isBlacklist ? 'ip_blacklist_tip' : 'whitelist_tip',
+            hasEntries,
+            enabled && !isOptFixed ? () => onChanged(!hasEntries.value) : null);
       return GestureDetector(
         child: Tooltip(
           message:
@@ -1671,6 +2110,14 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     }
 
     final isOptFixed = isOptionFixed(kOptionIdWhitelist);
+    if (CenterTheme.active(context))
+      return _listEditor(
+          centerLabel('ID 白名单', translate('Use ID whitelisting')),
+          'id_whitelist_tip',
+          hasIdWhitelist,
+          enabled && !isOptFixed
+              ? () => onChanged(!hasIdWhitelist.value)
+              : null);
     return GestureDetector(
       child: Tooltip(
         message: translate('id_whitelist_tip'),
@@ -1817,6 +2264,10 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
     }
 
     final isOptFixed = isOptionFixed(kOptionWhitelist);
+    if (CenterTheme.active(context)) {
+      return Obx(() => CenterSwitch(translate('Unlock with PIN'),
+          unlockPin.isNotEmpty, enabled && !isOptFixed ? onChanged : null));
+    }
     return GestureDetector(
       child: Obx(() => Row(
             children: [
@@ -1853,22 +2304,56 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
   bool locked = !isWeb && bind.mainIsInstalled();
 
   final scrollController = ScrollController();
+  final _configPortal = OverlayPortalController();
+  Widget? _config;
+  bool _loading = false;
+  void _closeConfig(bool saved) {
+    _configPortal.hide();
+    _config = null;
+    if (saved && mounted) setState(() {});
+  }
+
+  Future<void> _configure({required bool proxy}) async {
+    if (locked || _loading || _configPortal.isShowing) return;
+    _loading = true;
+    try {
+      final form = proxy
+          ? CenterNetworkDialog.proxy(await bind.mainGetSocks(),
+              onClose: _closeConfig)
+          : CenterNetworkDialog.servers(
+              ServerConfig.fromOptions(jsonDecode(await bind.mainGetOptions())),
+              onClose: _closeConfig);
+      if (!mounted || locked) return;
+      _config = form;
+      _configPortal.show();
+    } catch (_) {
+      if (mounted) showToast(translate('Failed'));
+    } finally {
+      _loading = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return ListView(controller: scrollController, children: [
+    final content = ListView(controller: scrollController, children: [
       _lock(locked, 'Unlock Network Settings', () {
         locked = false;
         setState(() => {});
       }),
       preventMouseKeyBuilder(
         block: locked,
-        child: Column(children: [
-          network(context),
-        ]),
+        child: Opacity(
+            opacity: CenterTheme.active(context) && locked ? 0.62 : 1,
+            child: network(context)),
       ),
-    ]).marginOnly(bottom: _kListViewBottomMargin);
+    ]).marginOnly(
+        bottom: CenterTheme.active(context) ? 0 : _kListViewBottomMargin);
+    if (!CenterTheme.active(context)) return content;
+    return OverlayPortal(
+        controller: _configPortal,
+        overlayChildBuilder: (_) => _config ?? const SizedBox.shrink(),
+        child: content);
   }
 
   Widget network(BuildContext context) {
@@ -1879,6 +2364,72 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
     final hideWebSocket = isWeb ||
         bind.mainGetBuildinOption(key: kOptionHideWebSocketSetting) == 'Y';
 
+    if (CenterTheme.active(context)) {
+      final canShowGeneral =
+          DesktopSettingPage.tabKeys.contains(SettingsTabKey.general);
+      final server = locked || hideServer
+          ? ''
+          : bind.mainGetOptionSync(key: 'custom-rendezvous-server');
+      Widget configure(VoidCallback action) => OutlinedButton(
+          onPressed: locked ? null : action,
+          child: Text(centerLabel('配置', translate('Configure'))));
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (!hideServer || !hideProxy)
+          CenterGroup(centerLabel('服务器', 'Servers'), [
+            if (!hideServer)
+              CenterRow(centerLabel('ID 与中继服务器', translate('ID/Relay Server')),
+                  configure(() => _configure(proxy: false)),
+                  note: server.isNotEmpty
+                      ? server
+                      : centerLabel(
+                          'ID 服务器、中继服务器、API 服务器及公钥', 'ID, relay, API and key')),
+            if (!hideProxy)
+              CenterRow(centerLabel('代理服务器', 'Proxy server'),
+                  configure(() => _configure(proxy: true)),
+                  note: 'SOCKS5 / HTTP(S)'),
+          ]),
+        if (canShowGeneral)
+          const _General(section: SettingsTabKey.network)
+        else if (!hideWebSocket)
+          CenterGroup(centerLabel('连接方式', 'Connection methods'), [
+            _OptionCheckBox(context, 'Use WebSocket', kOptionAllowWebSocket),
+          ]),
+        if (!hideServer || !hideProxy || !hideWebSocket)
+          futureBuilder(
+              future: bind.mainIsUsingPublicServer(),
+              hasData: (isPublic) {
+                if (isPublic) return const SizedBox.shrink();
+                return CenterGroup(centerLabel('高级选项', 'Advanced'), [
+                  Tooltip(
+                      message: translate('allow-insecure-tls-fallback-tip'),
+                      child: _OptionCheckBox(
+                          context,
+                          'Allow insecure TLS fallback',
+                          kOptionAllowInsecureTLSFallback)),
+                  if (!bind.isOutgoingOnly())
+                    Tooltip(
+                        message:
+                            '${translate('disable-udp-tip')}\n\n${translate('server-oss-not-support-tip')}',
+                        child: CenterSwitch(
+                            translate('Disable UDP'),
+                            bind.mainGetOptionSync(key: kOptionDisableUdp) ==
+                                'Y',
+                            locked || isOptionFixed(kOptionDisableUdp)
+                                ? null
+                                : (value) async {
+                                    await bind.mainSetOption(
+                                        key: kOptionDisableUdp,
+                                        value: value ? 'Y' : 'N');
+                                    if (mounted) setState(() {});
+                                  })),
+                ]);
+              }),
+        Text(
+            centerLabel('如需始终通过中继连接某台设备，请在该设备的更多菜单中设置。',
+                'Set a per-device relay preference in its menu.'),
+            style: TextStyle(fontSize: 12, color: context.subtle)),
+      ]);
+    }
     if (hideServer && hideProxy && hideWebSocket) {
       return Offstage();
     }
@@ -2057,7 +2608,9 @@ bool shouldShowKeyboardModeSetting() {
 }
 
 class _Display extends StatefulWidget {
-  const _Display({Key? key}) : super(key: key);
+  final SettingsTabKey section;
+  const _Display({Key? key, this.section = SettingsTabKey.display})
+      : super(key: key);
 
   @override
   State<_Display> createState() => _DisplayState();
@@ -2066,6 +2619,87 @@ class _Display extends StatefulWidget {
 class _DisplayState extends State<_Display> {
   @override
   Widget build(BuildContext context) {
+    if (CenterTheme.active(context)) {
+      final section = widget.section;
+      final showGeneral =
+          DesktopSettingPage.tabKeys.contains(SettingsTabKey.general);
+      final defaults = otherDefaultSettings();
+      final defaultLabels = {
+        for (final option in defaults) option.$2: option.$1
+      };
+      List<Widget> orderedRows(Iterable<String> keys) => [
+            for (final key in keys)
+              if (defaultLabels[key] case final label?) otherRow(label, key)
+          ];
+      final options = [
+        for (final (label, key) in defaults)
+          if (_sectionFor(key) == section) otherRow(label, key)
+      ];
+      return ListView(padding: const EdgeInsets.only(bottom: 22), children: [
+        if (section == SettingsTabKey.display) ...[
+          CenterGroup(centerLabel('画质与编码', 'Image quality & codec'), [
+            imageQuality(context),
+            if (bind.mainGetUserDefaultOption(key: kOptionImageQuality) ==
+                kRemoteImageQualityCustom)
+              customImageQualitySetting(),
+            codec(context),
+            if (showGeneral && (bind.mainHasHwcodec() || bind.mainHasVram()))
+              _OptionCheckBox(
+                  context, 'Enable hardware codec', kOptionEnableHwcodec,
+                  update: (enabled) {
+                if (enabled) bind.mainCheckHwcodec();
+              }),
+            if (showGeneral && !bind.isOutgoingOnly())
+              _OptionCheckBox(context, 'Adaptive bitrate', kOptionEnableAbr),
+            otherRow('True color (4:4:4)', kOptionI444),
+          ]),
+          CenterGroup(centerLabel('缩放与显示', 'Scaling & display'), [
+            viewStyle(context),
+            if (bind.mainGetUserDefaultOption(key: kOptionViewStyle) ==
+                kRemoteViewStyleOriginal)
+              scrollStyle(context),
+            ...orderedRows(_displayOptions),
+          ]),
+          if (showGeneral && !bind.isOutgoingOnly())
+            const _General(section: SettingsTabKey.display),
+          privacyModeImpl(context),
+          if (options.isNotEmpty)
+            CenterGroup(
+                centerLabel('更多显示选项', translate('Other Default Options')),
+                options),
+        ],
+        if (section == SettingsTabKey.input) ...[
+          CenterGroup(translate('Keyboard'), [
+            if (shouldShowKeyboardModeSetting()) keyboardMode(),
+            if (showGeneral) const _General(section: SettingsTabKey.input)
+          ]),
+          CenterGroup(centerLabel('鼠标', translate('Mouse')),
+              [...orderedRows(_mouseOptions), trackpadSpeed(context)]),
+        ],
+        if (section == SettingsTabKey.audio)
+          if (showGeneral)
+            _General(section: section, sessionOptions: options)
+          else
+            CenterGroup(centerLabel('音频', translate('Audio')), options),
+        if (section == SettingsTabKey.files) ...[
+          CenterGroup(centerLabel('远程会话', 'Remote session'), [
+            ...options,
+            if (showGeneral) const _General(section: SettingsTabKey.files)
+          ]),
+          if (DesktopSettingPage.tabKeys.contains(SettingsTabKey.safety))
+            CenterGroup(centerLabel('本机权限', 'Local permissions'), [
+              CenterRow(
+                  centerLabel('剪贴板与文件传输', 'Clipboard & file transfer'),
+                  OutlinedButton(
+                      onPressed: () =>
+                          DesktopSettingPage.switch2page(SettingsTabKey.safety),
+                      child: Text(centerLabel('前往安全设置', 'Security settings'))),
+                  note: centerLabel('管理对方连接本机时可以进行的操作',
+                      'Manage permissions for incoming sessions'))
+            ])
+        ],
+      ]);
+    }
     final scrollController = ScrollController();
     return ListView(controller: scrollController, children: [
       viewStyle(context),
@@ -2076,9 +2710,17 @@ class _DisplayState extends State<_Display> {
       if (shouldShowKeyboardModeSetting()) keyboardMode(),
       if (!isWeb) privacyModeImpl(context),
       other(context),
-    ]).marginOnly(bottom: _kListViewBottomMargin);
+    ]).marginOnly(
+        bottom: CenterTheme.active(context) ? 0 : _kListViewBottomMargin);
   }
 
+  static const _displayOptions = {
+    kOptionShowRemoteCursor,
+    kOptionZoomCursor,
+    kOptionShowQualityMonitor,
+    kOptionCollapseToolbar,
+    kKeyShowDisplaysAsIndividualWindows
+  };
   Widget viewStyle(BuildContext context) {
     final isOptFixed = isOptionFixed(kOptionViewStyle);
     onChanged(String value) async {
@@ -2087,6 +2729,16 @@ class _DisplayState extends State<_Display> {
     }
 
     final groupValue = bind.mainGetUserDefaultOption(key: kOptionViewStyle);
+    if (CenterTheme.active(context)) {
+      return CenterRow(
+          centerLabel('缩放方式', 'Scaling'),
+          CenterChoices({
+            kRemoteViewStyleOriginal:
+                centerLabel('原始大小', translate('Scale original')),
+            kRemoteViewStyleAdaptive:
+                centerLabel('自适应', translate('Scale adaptive')),
+          }, groupValue, isOptFixed ? null : onChanged));
+    }
     return _Card(title: 'Default View Style', children: [
       _Radio(context,
           value: kRemoteViewStyleOriginal,
@@ -2117,6 +2769,27 @@ class _DisplayState extends State<_Display> {
       setState(() {});
     }
 
+    if (CenterTheme.active(context))
+      return Column(children: [
+        CenterRow(
+            centerLabel('滚动方式', translate('Default Scroll Style')),
+            CenterSelect({
+              kRemoteScrollStyleAuto:
+                  centerLabel('自动滚动', translate('ScrollAuto')),
+              kRemoteScrollStyleBar: centerLabel('滚动条', translate('Scrollbar')),
+              kRemoteScrollStyleEdge:
+                  centerLabel('边缘滚动', translate('ScrollEdge'))
+            }, groupValue, isOptFixed ? null : onChanged)),
+        if (groupValue == kRemoteScrollStyleEdge)
+          EdgeThicknessControl(
+            value: double.tryParse(bind.mainGetUserDefaultOption(
+                    key: kOptionEdgeScrollEdgeThickness)) ??
+                100.0,
+            onChanged: isOptionFixed(kOptionEdgeScrollEdgeThickness)
+                ? null
+                : onEdgeScrollEdgeThicknessChanged,
+          )
+      ]);
     return _Card(title: 'Default Scroll Style', children: [
       _Radio(context,
           value: kRemoteScrollStyleAuto,
@@ -2157,6 +2830,16 @@ class _DisplayState extends State<_Display> {
 
     final isOptFixed = isOptionFixed(kOptionImageQuality);
     final groupValue = bind.mainGetUserDefaultOption(key: kOptionImageQuality);
+    if (CenterTheme.active(context)) {
+      return CenterRow(
+          centerLabel('默认画质', 'Default quality'),
+          CenterChoices({
+            kRemoteImageQualityBest: centerLabel('优质', 'Good'),
+            kRemoteImageQualityBalanced: centerLabel('均衡', 'Balanced'),
+            kRemoteImageQualityLow: centerLabel('流畅', 'Fast'),
+            kRemoteImageQualityCustom: translate('Custom'),
+          }, groupValue, isOptFixed ? null : onChanged));
+    }
     return _Card(title: 'Default Image Quality', children: [
       _Radio(context,
           value: kRemoteImageQualityBest,
@@ -2197,6 +2880,17 @@ class _DisplayState extends State<_Display> {
       // But it may also be ok to take effect in the next connection.
     }
 
+    if (CenterTheme.active(context))
+      return CenterRow(
+          centerLabel('触控板速度', translate('Default trackpad speed')),
+          SizedBox(
+              width: context.narrow ? 232 : 320,
+              child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                      width: 320,
+                      child: TrackpadSpeedWidget(
+                          value: curSpeed, onDebouncer: onDebouncer)))));
     return _Card(title: 'Default trackpad speed', children: [
       TrackpadSpeedWidget(
         value: curSpeed,
@@ -2206,6 +2900,21 @@ class _DisplayState extends State<_Display> {
   }
 
   Widget keyboardMode() {
+    Future<void> changeMode(String mode) async {
+      await bind.mainSetUserDefaultOption(
+          key: kOptionKeyboardMode, value: mode);
+      if (mounted) setState(() {});
+    }
+
+    if (CenterTheme.active(context))
+      return CenterRow(
+          centerLabel('键盘模式', translate('Keyboard mode')),
+          CenterSelect({
+            kKeyMapMode: centerLabel('映射模式', translate('Map mode')),
+            kKeyTranslateMode: centerLabel('翻译模式', translate('Translate mode')),
+            kKeyLegacyMode: centerLabel('传统模式', translate('Legacy mode'))
+          }, bind.mainGetUserDefaultOption(key: kOptionKeyboardMode),
+              isOptionFixed(kOptionKeyboardMode) ? null : changeMode));
     return _Card(title: 'Keyboard mode', children: [
       ComboBox(
         keys: [kKeyMapMode, kKeyTranslateMode, kKeyLegacyMode],
@@ -2216,11 +2925,7 @@ class _DisplayState extends State<_Display> {
         ],
         initialKey: bind.mainGetUserDefaultOption(key: kOptionKeyboardMode),
         enabled: !isOptionFixed(kOptionKeyboardMode),
-        onChanged: (mode) async {
-          await bind.mainSetUserDefaultOption(
-              key: kOptionKeyboardMode, value: mode);
-          if (mounted) setState(() {});
-        },
+        onChanged: changeMode,
       ).marginOnly(left: _kContentHMargin),
     ]);
   }
@@ -2234,6 +2939,12 @@ class _DisplayState extends State<_Display> {
 
     final groupValue =
         bind.mainGetUserDefaultOption(key: kOptionCodecPreference);
+    final options = {
+      'auto': translate('Auto'),
+      'vp8': 'VP8',
+      'vp9': 'VP9',
+      'av1': 'AV1'
+    };
     var hwRadios = [];
     final isOptFixed = isOptionFixed(kOptionCodecPreference);
     try {
@@ -2241,6 +2952,7 @@ class _DisplayState extends State<_Display> {
       final h264 = codecsJson['h264'] ?? false;
       final h265 = codecsJson['h265'] ?? false;
       if (h264) {
+        options['h264'] = 'H.264';
         hwRadios.add(_Radio(context,
             value: 'h264',
             groupValue: groupValue,
@@ -2248,6 +2960,7 @@ class _DisplayState extends State<_Display> {
             onChanged: isOptFixed ? null : onChanged));
       }
       if (h265) {
+        options['h265'] = 'H.265';
         hwRadios.add(_Radio(context,
             value: 'h265',
             groupValue: groupValue,
@@ -2256,6 +2969,16 @@ class _DisplayState extends State<_Display> {
       }
     } catch (e) {
       debugPrint("failed to parse supported hwdecodings, err=$e");
+    }
+    if (CenterTheme.active(context)) {
+      return CenterRow(
+          centerLabel('首选编码', 'Preferred codec'),
+          CenterSelect(
+              options,
+              options.containsKey(groupValue) ? groupValue : 'auto',
+              isOptFixed ? null : onChanged),
+          note: centerLabel(
+              '可用编码取决于设备支持', 'Available codecs depend on hardware support'));
     }
     return _Card(title: 'Default Codec', children: [
       _Radio(context,
@@ -2329,6 +3052,9 @@ class _DisplayState extends State<_Display> {
       setState(() {});
     }
 
+    if (CenterTheme.active(context)) {
+      return _settingSwitch(label, value, isOptFixed ? null : onChanged);
+    }
     return GestureDetector(
         child: Row(
           children: [
@@ -2344,11 +3070,31 @@ class _DisplayState extends State<_Display> {
         onTap: isOptFixed ? null : () => onChanged(!value));
   }
 
-  Widget other(BuildContext context) {
-    final children =
-        otherDefaultSettings().map((e) => otherRow(e.$1, e.$2)).toList();
-    return _Card(title: 'Other Default Options', children: children);
+  static const _mouseOptions = {
+    kKeyReverseMouseWheel,
+    kOptionSwapLeftRightMouse,
+    kOptionFollowRemoteCursor,
+    kOptionFollowRemoteWindow
+  };
+
+  // Ordered rows are rendered by their group, not the list of additional defaults.
+  SettingsTabKey? _sectionFor(String key) {
+    if (_displayOptions.contains(key) ||
+        key == kOptionI444 ||
+        _mouseOptions.contains(key)) return null;
+    if (key == kOptionDisableAudio) return SettingsTabKey.audio;
+    if (const {
+      kOptionEnableFileCopyPaste,
+      kOptionDisableClipboard,
+      kOptionAllowTerminalClipboardWrite
+    }.contains(key)) return SettingsTabKey.files;
+    return SettingsTabKey.display;
   }
+
+  Widget other(BuildContext context) =>
+      _Card(title: 'Other Default Options', children: [
+        for (final (label, key) in otherDefaultSettings()) otherRow(label, key)
+      ]);
 }
 
 class _Account extends StatefulWidget {
@@ -2362,12 +3108,39 @@ class _AccountState extends State<_Account> {
   @override
   Widget build(BuildContext context) {
     final scrollController = ScrollController();
+    if (CenterTheme.active(context))
+      return ListView(children: [
+        Obx(() {
+          final loggedIn = gFFI.userModel.userName.value.isNotEmpty;
+          return CenterGroup(centerLabel('账号', translate('Account')), [
+            CenterRow(
+                loggedIn
+                    ? gFFI.userModel.accountLabelWithHandle
+                    : centerLabel('尚未登录', 'Not signed in'),
+                OutlinedButton(
+                    onPressed: () {
+                      if (loggedIn) {
+                        logOutConfirmDialog();
+                      } else {
+                        loginDialog();
+                      }
+                    },
+                    child: Text(translate(loggedIn ? 'Logout' : 'Login'))),
+                note: loggedIn
+                    ? null
+                    : centerLabel('账号功能取决于所连接的 API 服务。',
+                        'Account features depend on the configured API server.')),
+            if (loggedIn) useInfo()
+          ]);
+        })
+      ]);
     return ListView(
       controller: scrollController,
       children: [
         _Card(title: 'Account', children: [accountAction(), useInfo()]),
       ],
-    ).marginOnly(bottom: _kListViewBottomMargin);
+    ).marginOnly(
+        bottom: CenterTheme.active(context) ? 0 : _kListViewBottomMargin);
   }
 
   Widget accountAction() {
@@ -2509,7 +3282,8 @@ class __PrinterState extends State<_Printer> {
     return ListView(controller: scrollController, children: [
       outgoing(context),
       incoming(context),
-    ]).marginOnly(bottom: _kListViewBottomMargin);
+    ]).marginOnly(
+        bottom: CenterTheme.active(context) ? 0 : _kListViewBottomMargin);
   }
 
   Widget outgoing(BuildContext context) {
@@ -2541,6 +3315,22 @@ class __PrinterState extends State<_Printer> {
           failedMsg.value = evt['msg'] as String;
         }
       }, replace: true);
+      void installPrinter() {
+        failedMsg.value = '';
+        bind.mainSetCommon(key: 'install-printer', value: '');
+      }
+
+      if (CenterTheme.active(context))
+        return Obx(() => CenterRow(
+            centerLabel('远程打印机', translate('Remote Printer')),
+            OutlinedButton(
+                onPressed: installPrinter,
+                child: Text(centerLabel(
+                    '安装打印机', translate('Install {$appName} Printer')))),
+            note: failedMsg.value.isEmpty
+                ? centerLabel('尚未安装虚拟打印机',
+                    translate('printer-{$appName}-not-installed-tip'))
+                : failedMsg.value));
       return Column(children: [
         Obx(
           () => failedMsg.value.isNotEmpty
@@ -2562,10 +3352,7 @@ class __PrinterState extends State<_Printer> {
                               .copyWith(color: Colors.red))
                       .marginOnly(bottom: 10.0)),
         ),
-        _Button('Install {$appName} Printer', () {
-          failedMsg.value = '';
-          bind.mainSetCommon(key: 'install-printer', value: '');
-        })
+        _Button('Install {$appName} Printer', installPrinter)
       ]).marginOnly(left: _kCardLeftMargin, bottom: 2.0);
     }
 
@@ -2582,6 +3369,46 @@ class __PrinterState extends State<_Printer> {
     final isPrinterInstalled =
         bind.mainGetCommonSync(key: 'is-printer-installed') == 'true';
 
+    if (CenterTheme.active(context)) {
+      final ready = installed && isPrinterInstalled && isSupportPrinterDriver;
+      return CenterGroup(
+          centerLabel('发出打印任务', translate('Outgoing Print Jobs')), [
+        if (isSupportPrinterDriver && installed && !isPrinterInstalled)
+          tipPrinterNotInstalled()
+        else
+          CenterRow(
+              centerLabel('远程打印机', translate('Remote Printer')),
+              !installed &&
+                      isSupportPrinterDriver &&
+                      !bind.isDisableInstallation()
+                  ? TextButton.icon(
+                      style: TextButton.styleFrom(
+                          backgroundColor: context.tone(0xff1b3333, 0xffdcf4ee),
+                          foregroundColor: context.selectedInk,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8))),
+                      onPressed: () async {
+                        await rustDeskWinManager.closeAllSubWindows();
+                        bind.mainGotoInstall();
+                      },
+                      icon: CenterGlyph.install
+                          .icon(size: 16, color: context.selectedInk),
+                      label: Text(centerLabel('安装到本机', translate('Install'))))
+                  : ready
+                      ? Text(centerLabel('已就绪', translate('Ready')),
+                          style: TextStyle(color: context.selectedInk))
+                      : const SizedBox.shrink(),
+              note: !isSupportPrinterDriver
+                  ? translate('printer-os-requirement-tip')
+                  : ready
+                      ? centerLabel(
+                          '虚拟打印机可用', translate('printer-{$appName}-ready-tip'))
+                      : centerLabel(
+                          '请先安装客户端',
+                          translate(
+                              'printer-requires-installed-{$appName}-client-tip')))
+      ]);
+    }
     final List<Widget> children = [];
     if (!isSupportPrinterDriver) {
       children.add(tipOsNotSupported());
@@ -2603,6 +3430,36 @@ class __PrinterState extends State<_Printer> {
     }
 
     PrinterOptions printerOptions = PrinterOptions.load();
+    Future<void> selectPrinter(String value) async {
+      await bind.mainSetLocalOption(key: kKeyPrinterSelected, value: value);
+      setState(() {});
+    }
+
+    if (CenterTheme.active(context))
+      return CenterGroup(
+          centerLabel('接收打印任务', translate('Incoming Print Jobs')), [
+        CenterRow(
+            centerLabel('收到打印任务时', 'Incoming job action'),
+            CenterSelect({
+              kValuePrinterIncomingJobDismiss:
+                  centerLabel('忽略', translate('Dismiss')),
+              kValuePrinterIncomingJobDefault: centerLabel(
+                  '使用默认打印机', translate('use-the-default-printer-tip')),
+              kValuePrinterIncomingJobSelected: centerLabel(
+                  '指定打印机', translate('use-the-selected-printer-tip'))
+            }, printerOptions.action, onRadioChanged)),
+        if (printerOptions.action == kValuePrinterIncomingJobSelected &&
+            printerOptions.printerNames.isNotEmpty)
+          CenterRow(
+              centerLabel('打印机', translate('Printer')),
+              CenterSelect(
+                  {for (final name in printerOptions.printerNames) name: name},
+                  printerOptions.printerName,
+                  selectPrinter)),
+        if (printerOptions.action != kValuePrinterIncomingJobDismiss)
+          _OptionCheckBox(context, 'auto-print-tip', kKeyPrinterAllowAutoPrint,
+              isServer: false)
+      ]);
     return _Card(title: 'Incoming Print Jobs', children: [
       _Radio(context,
           value: kValuePrinterIncomingJobDismiss,
@@ -2625,11 +3482,7 @@ class __PrinterState extends State<_Printer> {
           keys: printerOptions.printerNames,
           values: printerOptions.printerNames,
           enabled: printerOptions.action == kValuePrinterIncomingJobSelected,
-          onChanged: (value) async {
-            await bind.mainSetLocalOption(
-                key: kKeyPrinterSelected, value: value);
-            setState(() {});
-          },
+          onChanged: selectPrinter,
         ).marginOnly(left: 10),
       _OptionCheckBox(
         context,
@@ -2672,6 +3525,79 @@ class _AboutState extends State<_About> {
       final fingerprint = data['fingerprint'].toString();
       final myId = data['myId'].toString();
       const linkStyle = TextStyle(decoration: TextDecoration.underline);
+      if (CenterTheme.active(context)) {
+        final dim = TextStyle(color: context.subtle, fontSize: 13);
+        return ListView(children: [
+          CenterGroup(appName, [
+            CenterRow(centerLabel('客户端版本', translate('Version')),
+                SelectableText(version, style: dim)),
+            CenterRow(
+                centerLabel('运行方式', 'Deployment'),
+                Text(
+                    bind.mainIsInstalled()
+                        ? centerLabel('已安装', 'Installed')
+                        : centerLabel('免安装', 'Portable'),
+                    style: dim)),
+            CenterRow(
+                centerLabel('开源许可', 'Open source licenses'),
+                OutlinedButton(
+                    onPressed: () => showLicensePage(
+                        context: context,
+                        applicationName: appName,
+                        applicationVersion: version,
+                        applicationLegalese:
+                            '© Purslane Technology Pte. Ltd. · RustDesk\n$license'),
+                    child: Text(centerLabel('查看', translate('View')))),
+                note: centerLabel('基于 RustDesk 开源客户端',
+                    'Based on the RustDesk open source client')),
+          ]),
+          Text('© Purslane Technology Pte. Ltd. · RustDesk', style: dim),
+          const SizedBox(height: 10),
+          ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(centerLabel('详细信息', 'Details'), style: dim),
+              children: [
+                Align(
+                    alignment: Alignment.centerLeft,
+                    child: SelectionArea(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          SelectionArea(
+                              child:
+                                  Text('${translate('Build Date')}: $buildDate')
+                                      .marginSymmetric(vertical: 4.0)),
+                          if (!isWeb)
+                            SelectionArea(
+                                child: Text(
+                                        '${translate('Fingerprint')}: $fingerprint')
+                                    .marginSymmetric(vertical: 4.0)),
+                          SelectionArea(
+                              child: Text('${translate('ID')}: $myId')
+                                  .marginSymmetric(vertical: 4.0)),
+                          InkWell(
+                              onTap: () {
+                                launchUrlString(
+                                    'https://rustdesk.com/privacy.html');
+                              },
+                              child: Text(
+                                translate('Privacy Statement'),
+                                style: linkStyle,
+                              ).marginSymmetric(vertical: 4.0)),
+                          InkWell(
+                              onTap: () {
+                                launchUrlString('https://rustdesk.com');
+                              },
+                              child: Text(
+                                translate('Website'),
+                                style: linkStyle,
+                              ).marginSymmetric(vertical: 4.0)),
+                          Text(license, style: dim),
+                          Text(translate('Slogan_tip'), style: dim)
+                        ])))
+              ])
+        ]);
+      }
       final scrollController = ScrollController();
       return SingleChildScrollView(
         controller: scrollController,
@@ -2755,36 +3681,100 @@ Widget _Card(
     {required String title,
     required List<Widget> children,
     List<Widget>? title_suffix}) {
-  return Row(
-    children: [
-      Flexible(
-        child: SizedBox(
-          width: _kCardFixedWidth,
-          child: Card(
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                        child: Text(
-                      translate(title),
-                      textAlign: TextAlign.start,
-                      style: const TextStyle(
-                        fontSize: _kTitleFontSize,
-                      ),
-                    )),
-                    ...?title_suffix
-                  ],
-                ).marginOnly(left: _kContentHMargin, top: 10, bottom: 10),
-                ...children
-                    .map((e) => e.marginOnly(top: 4, right: _kContentHMargin)),
-              ],
-            ).marginOnly(bottom: 10),
-          ).marginOnly(left: _kCardLeftMargin, top: 15),
+  return Builder(builder: (context) {
+    if (CenterTheme.active(context)) {
+      return CenterGroup(translate(title), children, suffix: title_suffix);
+    }
+    return Row(
+      children: [
+        Flexible(
+          child: SizedBox(
+            width: _kCardFixedWidth,
+            child: Card(
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                          child: Text(
+                        translate(title),
+                        textAlign: TextAlign.start,
+                        style: const TextStyle(
+                          fontSize: _kTitleFontSize,
+                        ),
+                      )),
+                      ...?title_suffix
+                    ],
+                  ).marginOnly(left: _kContentHMargin, top: 10, bottom: 10),
+                  ...children.map(
+                      (e) => e.marginOnly(top: 4, right: _kContentHMargin)),
+                ],
+              ).marginOnly(bottom: 10),
+            ).marginOnly(left: _kCardLeftMargin, top: 15),
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  });
+}
+
+Widget _settingSwitch(String label, bool value, ValueChanged<bool>? onChanged) {
+  const labels = {
+    'Enable keyboard/mouse': '键盘与鼠标',
+    'Enable clipboard': '剪贴板',
+    'Enable file transfer': '文件传输',
+    'Enable audio': '音频',
+    'Enable remote printer': '远程打印',
+    'Enable camera': '摄像头',
+    'Enable terminal': '终端',
+    'Enable TCP tunneling': 'TCP 隧道',
+    'auto_disconnect_option_tip': '空闲时自动断开连接',
+    'Deny LAN discovery': '禁止局域网发现',
+    'Enable direct IP access': '允许直接通过 IP 访问',
+    'allow-only-conn-window-open-tip': '仅在主窗口打开时允许连接',
+    'Enable Unicode input': '启用 Unicode 输入',
+    'Enable keyboard shortcuts in remote session': '在远程会话中启用快捷键',
+    'Reverse mouse wheel': '反转鼠标滚轮',
+    'swap-left-right-mouse': '交换鼠标左右键',
+    'Follow remote cursor': '跟随远程光标',
+    'Follow remote window focus': '跟随远程窗口焦点',
+    'Show remote cursor': '显示远程光标',
+    'Zoom cursor': '缩放远程光标',
+    'Capture screen using DirectX': '使用 DirectX 截取屏幕',
+    'Remove wallpaper during incoming sessions': '本机被控制时移除壁纸',
+    'Automatically record incoming sessions': '自动录制传入会话',
+    'Automatically record outgoing sessions': '自动录制传出会话',
+    'auto-print-tip': '允许自动打印',
+    'Open connection in new tab': '在新标签页中打开连接',
+    'Confirm before closing multiple tabs': '关闭多个标签页前确认',
+    'allow-remote-toolbar-docking-any-edge': '允许工具栏停靠到任意边缘',
+    'keep-awake-during-outgoing-sessions-label': '控制远程设备时保持唤醒',
+    'Check for software update on startup': '启动时检查更新',
+    'Enable hardware codec': '硬件编解码',
+    'True color (4:4:4)': '真彩色（4:4:4）',
+    'Show quality monitor': '显示连接信息',
+    'Collapse toolbar': '默认收起工具栏',
+    'Show displays as individual windows': '多个显示器分别在独立窗口显示',
+    'Mute': '远程会话默认静音',
+    'Enable file copy and paste': '启用文件复制粘贴',
+    'Sync clipboard between sessions': '在多个会话间同步剪贴板',
+    'Enable IPv6 P2P connection': '允许 IPv6 直连',
+    'Enable WebRTC P2P connection': '启用 WebRTC 直连',
+    'Enable TCP hole punching': '启用 TCP 打洞',
+    'Enable UDP hole punching': '启用 UDP 打洞',
+  };
+  final native = translate(label);
+  final note = switch (label) {
+    'Show quality monitor' => centerLabel('帧率、延迟、码率等', 'FPS, latency, bitrate'),
+    'Automatically record incoming sessions' =>
+      centerLabel('其他设备连接本机时', 'When another device connects to this computer'),
+    'Automatically record outgoing sessions' =>
+      centerLabel('本机连接其他设备时', 'When connecting to another device'),
+    _ => null
+  };
+  return CenterSwitch(
+      centerLabel(labels[label] ?? native, native), value, onChanged,
+      note: note);
 }
 
 // ignore: non_constant_identifier_names
@@ -2833,6 +3823,15 @@ Widget _OptionCheckBox(
     enabled = false;
   }
 
+  if (CenterTheme.active(context) &&
+      checkedIcon == null &&
+      (trailing == null || trailing is InfoTooltipIcon)) {
+    final toggle = Obx(() => _settingSwitch(
+        label, ref.value, enabled && !isOptFixed ? onChanged : null));
+    return trailing is InfoTooltipIcon
+        ? Tooltip(message: translate(trailing.tipKey), child: toggle)
+        : toggle;
+  }
   return GestureDetector(
     child: Obx(
       () => Row(
@@ -3115,6 +4114,14 @@ Widget _SubButton(String label, Function() onPressed, [bool enabled = true]) {
 // ignore: non_constant_identifier_names
 Widget _SubLabeledWidget(BuildContext context, String label, Widget child,
     {bool enabled = true}) {
+  if (CenterTheme.active(context) &&
+      (label == 'Port' || label == 'Timeout in minutes')) {
+    return CenterRow(
+        label == 'Port'
+            ? translate(label)
+            : centerLabel('超时时间（分钟）', translate(label)),
+        child);
+  }
   return Row(
     children: [
       Text(
@@ -3134,43 +4141,77 @@ Widget _lock(
   String label,
   Function() onUnlock,
 ) {
-  return Offstage(
-      offstage: !locked,
-      child: Row(
-        children: [
-          Flexible(
-            child: SizedBox(
-              width: _kCardFixedWidth,
-              child: Card(
-                child: ElevatedButton(
-                  child: SizedBox(
-                      height: 25,
-                      child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(
-                              Icons.security_sharp,
-                              size: 20,
-                            ),
-                            Text(translate(label)).marginOnly(left: 5),
-                          ]).marginSymmetric(vertical: 2)),
-                  onPressed: () async {
-                    final unlockPin = bind.mainGetUnlockPin();
-                    if (unlockPin.isEmpty || isUnlockPinDisabled()) {
-                      bool checked = await callMainCheckSuperUserPermission();
-                      if (checked) {
-                        onUnlock();
-                      }
-                    } else {
-                      checkUnlockPinDialog(unlockPin, onUnlock);
-                    }
-                  },
-                ).marginSymmetric(horizontal: 2, vertical: 4),
-              ).marginOnly(left: _kCardLeftMargin),
-            ).marginOnly(top: 10),
-          ),
-        ],
-      ));
+  Future<void> unlock() async {
+    final unlockPin = bind.mainGetUnlockPin();
+    if (unlockPin.isEmpty || isUnlockPinDisabled()) {
+      bool checked = await callMainCheckSuperUserPermission();
+      if (checked) {
+        onUnlock();
+      }
+    } else {
+      checkUnlockPinDialog(unlockPin, onUnlock);
+    }
+  }
+
+  return Builder(builder: (context) {
+    if (CenterTheme.active(context)) {
+      if (!locked) return const SizedBox.shrink();
+      final text = centerLabel(
+          label == 'Unlock Security Settings' ? '更改安全设置前需解锁' : '更改网络设置前需解锁',
+          translate(label));
+      return Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+          decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: context.tone(0xff38434e, 0xffd7e1e9)),
+              color: context.tone(0xff1d2731, 0xfff2f6f8)),
+          child: Row(children: [
+            Icon(Icons.lock_outline_rounded, size: 18, color: context.subtle),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Text(text,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: context.tone(0xffb6c7d4, 0xff344b5a)))),
+            TextButton(
+                style: TextButton.styleFrom(
+                    backgroundColor: context.tone(0xff22413e, 0xffdcf4ee),
+                    foregroundColor: context.selectedInk,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8))),
+                onPressed: unlock,
+                child: Text(centerLabel('解锁', translate('Unlock'))))
+          ]));
+    }
+    return Offstage(
+        offstage: !locked,
+        child: Row(
+          children: [
+            Flexible(
+              child: SizedBox(
+                width: _kCardFixedWidth,
+                child: Card(
+                  child: ElevatedButton(
+                    child: SizedBox(
+                        height: 25,
+                        child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.security_sharp,
+                                size: 20,
+                              ),
+                              Text(translate(label)).marginOnly(left: 5),
+                            ]).marginSymmetric(vertical: 2)),
+                    onPressed: unlock,
+                  ).marginSymmetric(horizontal: 2, vertical: 4),
+                ).marginOnly(left: _kCardLeftMargin),
+              ).marginOnly(top: 10),
+            ),
+          ],
+        ));
+  });
 }
 
 _LabeledTextField(
@@ -3288,12 +4329,20 @@ class _ShortcutsConfigureRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    void configure() {
+      Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => const DesktopKeyboardShortcutsPage(),
+      ));
+    }
+
+    if (CenterTheme.active(context))
+      return CenterRow(
+          centerLabel('键盘快捷键', translate('Keyboard shortcuts')),
+          OutlinedButton(
+              onPressed: configure,
+              child: Text(centerLabel('管理', translate('Configure')))));
     return InkWell(
-      onTap: () {
-        Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => const DesktopKeyboardShortcutsPage(),
-        ));
-      },
+      onTap: configure,
       child: Row(
         children: [
           Expanded(
@@ -3355,22 +4404,11 @@ void changeSocks5Proxy() async {
       username = userController.text.trim();
       password = pwdController.text.trim();
 
-      if (proxy.isNotEmpty) {
-        String domainPort = proxy;
-        if (domainPort.contains('://')) {
-          domainPort = domainPort.split('://')[1];
-        }
-        proxyMsg = translate(await bind.mainTestIfValidServer(
-            server: domainPort, testWithProxy: false));
-        if (proxyMsg.isEmpty) {
-          // ignore
-        } else {
-          cancel();
-          return;
-        }
+      proxyMsg = await saveProxyConfig(proxy, username, password);
+      if (proxyMsg.isNotEmpty) {
+        cancel();
+        return;
       }
-      await bind.mainSetSocks(
-          proxy: proxy, username: username, password: password);
       close();
     }
 

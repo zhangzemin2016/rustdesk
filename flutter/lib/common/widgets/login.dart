@@ -12,6 +12,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../common.dart';
 import '../../consts.dart';
+import '../../desktop/widgets/center_config_dialog.dart';
+import '../../desktop/widgets/center_label.dart';
+import '../../desktop/widgets/center_login_fields.dart';
+import '../../desktop/widgets/device_center.dart';
 import './dialog.dart';
 import './oidc_auth_status.dart';
 
@@ -721,6 +725,10 @@ Future<bool?> _openLoginDialogOnce() async {
 }
 
 Future<bool?> _openLoginDialog() async {
+  final useCenter = isWindows &&
+      desktopType == DesktopType.main &&
+      !kUseCompatibleUiMode &&
+      !bind.isIncomingOnly();
   final hideAccountPasswordLogin =
       bind.mainGetBuildinOption(key: kOptionHideAccountPasswordLogin) == 'Y';
   var username =
@@ -856,7 +864,9 @@ Future<bool?> _openLoginDialog() async {
       } on RequestException catch (err) {
         passwordMsg = translate(err.cause);
       } catch (err) {
-        passwordMsg = "Unknown Error: $err";
+        passwordMsg = useCenter
+            ? centerLabel('登录失败，请检查账号服务或网络连接', translate('network_error_tip'))
+            : "Unknown Error: $err";
       }
       curOP.value = '';
       setState(() => isInProgress = false);
@@ -866,6 +876,33 @@ Future<bool?> _openLoginDialog() async {
           final error = loginOptionsError.value;
           final inProgress = loginOptionsInProgress.value;
           if (error != null) {
+            if (useCenter) {
+              return Builder(
+                  builder: (context) => Padding(
+                      padding: EdgeInsets.only(
+                          top: hideAccountPasswordLogin ? 0 : 12),
+                      child: Row(children: [
+                        CenterGlyph.info.icon(size: 16, color: context.subtle),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: Text(
+                                centerLabel(
+                                    hideAccountPasswordLogin
+                                        ? '暂时无法获取登录方式'
+                                        : '暂时无法获取其他登录方式',
+                                    'Unable to load sign-in options'),
+                                style: TextStyle(
+                                    fontSize: 13, color: context.subtle))),
+                        if (inProgress)
+                          const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                        else
+                          TextButton(
+                              onPressed: fetchLoginOptions,
+                              child: Text(translate('Retry'))),
+                      ])));
+            }
             return Column(
               children: [
                 const SizedBox(height: 8.0),
@@ -947,6 +984,31 @@ Future<bool?> _openLoginDialog() async {
           );
         });
 
+    if (useCenter) {
+      return CenterTheme(
+          child: CenterConfigDialog(
+        title: translate('Login'),
+        icon: CenterGlyph.user,
+        closeLabel: translate('Close'),
+        showFooter: false,
+        onClose: onDialogCancel,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (!hideAccountPasswordLogin)
+            Obx(() => CenterLoginFields(
+                  username: username,
+                  password: password,
+                  userFocus: userFocusNode,
+                  usernameError: usernameMsg,
+                  passwordError: passwordMsg,
+                  busy: isInProgress,
+                  onLogin:
+                      curOP.value.isEmpty && !isInProgress ? onLogin : null,
+                )),
+          thirdAuthWidget(),
+        ]),
+      ));
+    }
+
     final title = Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1007,7 +1069,7 @@ Future<bool?> _openLoginDialog() async {
       onCancel: onDialogCancel,
       onSubmit: hideAccountPasswordLogin ? null : onLogin,
     );
-  }).whenComplete(oidcAuth.close);
+  }, customLayer: useCenter).whenComplete(oidcAuth.close);
 
   if (res != null) {
     await UserModel.updateOtherModels();

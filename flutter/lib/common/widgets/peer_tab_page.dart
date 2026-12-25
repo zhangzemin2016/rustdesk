@@ -1,3 +1,5 @@
+import '../../desktop/widgets/device_center.dart';
+import '../../desktop/widgets/center_label.dart';
 import 'dart:ui' as ui;
 
 import 'package:bot_toast/bot_toast.dart';
@@ -111,7 +113,9 @@ class _PeerTabPageState extends State<PeerTabPage>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Obx(() => SizedBox(
-              height: 32,
+              height: CenterTheme.active(context)
+                  ? (context.compact ? 45 : 56)
+                  : 32,
               child: Container(
                 padding: stateGlobal.isPortrait.isTrue
                     ? EdgeInsets.symmetric(horizontal: 2)
@@ -129,7 +133,13 @@ class _PeerTabPageState extends State<PeerTabPage>
                   ],
                 )),
               ),
-            ).paddingOnly(right: stateGlobal.isPortrait.isTrue ? 0 : 12)),
+            ).paddingOnly(
+                right:
+                    stateGlobal.isPortrait.isTrue || CenterTheme.active(context)
+                        ? 0
+                        : 12)),
+        if (CenterTheme.active(context))
+          Divider(height: 1, color: context.tone(0xff25303a, 0xffdbe4e9)),
         _createPeersView(),
       ],
     );
@@ -137,17 +147,29 @@ class _PeerTabPageState extends State<PeerTabPage>
 
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
+    final center = CenterTheme.active(context);
+    final labels = [
+      centerLabel('最近连接', 'Recent'),
+      centerLabel('收藏设备', 'Favorites'),
+      centerLabel('局域网设备', 'LAN'),
+      centerLabel('地址簿', 'Address book'),
+      centerLabel('设备组', 'Groups')
+    ];
     var counter = -1;
     return ReorderableListView(
         buildDefaultDragHandles: false,
         onReorder: model.reorder,
         scrollDirection: Axis.horizontal,
-        physics: NeverScrollableScrollPhysics(),
+        physics: center ? null : const NeverScrollableScrollPhysics(),
         children: model.visibleEnabledOrderedIndexs.map((t) {
           final selected = model.currentTab == t;
-          final color = selected
-              ? MyTheme.tabbar(context).selectedTextColor
-              : MyTheme.tabbar(context).unSelectedTextColor
+          final color = center
+              ? (selected
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.onSurfaceVariant)
+              : selected
+                  ? MyTheme.tabbar(context).selectedTextColor
+                  : MyTheme.tabbar(context).unSelectedTextColor
             ?..withOpacity(0.5);
           final hover = false.obs;
           final deco = BoxDecoration(
@@ -166,13 +188,45 @@ class _PeerTabPageState extends State<PeerTabPage>
                     message: model.tabTooltip(t),
                     onTriggered: isMobile ? mobileShowTabVisibilityMenu : null,
                     child: InkWell(
-                      child: Container(
-                        decoration: (hover.value
-                            ? (selected ? decoBorder : deco)
-                            : (selected ? decoBorder : null)),
-                        child: Icon(model.tabIcon(t), color: color)
-                            .paddingSymmetric(horizontal: 4),
-                      ).paddingSymmetric(horizontal: 4),
+                      hoverColor: center ? Colors.transparent : null,
+                      child: center
+                          ? Padding(
+                              padding: EdgeInsets.only(
+                                  right: context.narrow ? 18 : 26),
+                              child:
+                                  Stack(alignment: Alignment.center, children: [
+                                Padding(
+                                    padding: const EdgeInsets.only(top: 7),
+                                    child: Text(labels[t],
+                                        style: TextStyle(
+                                            color: hover.value && !selected
+                                                ? Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurface
+                                                : color,
+                                            fontSize: 14,
+                                            fontWeight: selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w400))),
+                                if (selected)
+                                  Positioned(
+                                      left: 0,
+                                      bottom: 0,
+                                      right: 0,
+                                      child: Container(
+                                          height: 3,
+                                          decoration: BoxDecoration(
+                                              color: color,
+                                              borderRadius:
+                                                  BorderRadius.circular(4)))),
+                              ]))
+                          : Container(
+                              decoration: (hover.value
+                                  ? (selected ? decoBorder : deco)
+                                  : (selected ? decoBorder : null)),
+                              child: Icon(model.tabIcon(t), color: color)
+                                  .paddingSymmetric(horizontal: 4),
+                            ).paddingSymmetric(horizontal: 4),
                       onTap: isOptionFixed(kOptionPeerTabIndex)
                           ? null
                           : () async {
@@ -203,6 +257,13 @@ class _PeerTabPageState extends State<PeerTabPage>
         });
         child = entries[0].widget;
       }
+    }
+    if (CenterTheme.active(context)) {
+      return Expanded(
+          child: Padding(
+              padding:
+                  EdgeInsets.only(top: context.compact ? 14 : 18, bottom: 18),
+              child: child));
     }
     return Expanded(
         child: child.marginSymmetric(
@@ -575,7 +636,10 @@ class _PeerTabPageState extends State<PeerTabPage>
   List<Widget> _landscapeRightActions(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
     return [
-      const PeerSearchBar().marginOnly(right: 13),
+      if (!CenterTheme.active(context) ||
+          model.currentTabCachedPeers.isNotEmpty ||
+          peerSearchText.value.isNotEmpty)
+        const PeerSearchBar().marginOnly(right: 13),
       _createRefresh(
           index: PeerTabIndex.ab, loading: gFFI.abModel.currentAbLoading),
       _createRefresh(
@@ -865,14 +929,19 @@ class _PeerViewDropdownState extends State<PeerViewDropdown> {
     return _hoverAction(
         context: context,
         toolTip: translate('Change view'),
-        child: Icon(
-          peerCardUiType.value == PeerUiType.grid
-              ? Icons.grid_view_rounded
-              : peerCardUiType.value == PeerUiType.list
-                  ? Icons.view_list_rounded
-                  : Icons.view_agenda_rounded,
-          size: 18,
-        ),
+        child: CenterTheme.active(context)
+            ? (peerCardUiType.value == PeerUiType.grid
+                    ? CenterGlyph.list
+                    : CenterGlyph.grid)
+                .icon(color: context.subtle)
+            : Icon(
+                peerCardUiType.value == PeerUiType.grid
+                    ? Icons.grid_view_rounded
+                    : peerCardUiType.value == PeerUiType.list
+                        ? Icons.view_list_rounded
+                        : Icons.view_agenda_rounded,
+                size: 18,
+              ),
         onTapDown: (details) {
           final x = details.globalPosition.dx;
           final y = details.globalPosition.dy;

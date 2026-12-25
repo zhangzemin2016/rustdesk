@@ -16,10 +16,15 @@ import 'package:get/get.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 
+import '../../desktop/widgets/center_login_fields.dart';
+import '../../desktop/widgets/device_center.dart';
 import '../../common.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import 'address_book.dart';
+
+Color _dialogAccent(BuildContext context) =>
+    isWindows && !kUseCompatibleUiMode ? context.selectedInk : MyTheme.accent;
 
 void clientClose(SessionID sessionId, FFI ffi) async {
   if (allowAskForNoteAtEndOfConnection(ffi, true)) {
@@ -538,14 +543,26 @@ class DialogTextField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final centered = CenterTheme.active(context);
     return Row(
       children: [
         Expanded(
           child: Column(
             children: [
+              if (centered && title.isNotEmpty)
+                Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: Text(title,
+                            style: TextStyle(
+                                fontSize: 13, color: context.subtle)))),
               TextField(
                 decoration: InputDecoration(
-                  labelText: title,
+                  labelText: centered ? null : title,
+                  contentPadding: centered
+                      ? const EdgeInsets.symmetric(horizontal: 13, vertical: 13)
+                      : null,
                   hintText: hintText,
                   prefixIcon: prefixIcon,
                   suffixIcon: suffixIcon,
@@ -891,7 +908,9 @@ class _PasswordWidgetState extends State<PasswordWidget> {
         icon: Icon(
             // Based on passwordVisible state choose the icon
             _passwordVisible ? Icons.visibility : Icons.visibility_off,
-            color: MyTheme.lightTheme.primaryColor),
+            color: CenterTheme.active(context)
+                ? context.subtle
+                : MyTheme.lightTheme.primaryColor),
         onPressed: () {
           // Update the state i.e. toggle the state of passwordVisible variable
           setState(() {
@@ -982,6 +1001,10 @@ _connectDialog(
   String? osAccountDescTip,
   bool waitForAccept = false,
 }) async {
+  final centered = isWindows &&
+      !kUseCompatibleUiMode &&
+      passwordController != null &&
+      osUsernameController == null;
   final errUsername = ''.obs;
   var rememberPassword = false;
   if (passwordController != null) {
@@ -1034,6 +1057,17 @@ _connectDialog(
         dialogManager.showLoading(translate('Logging in...'),
             onCancel: closeConnection);
       }
+    }
+
+    if (centered) {
+      return CenterTheme(
+          child: CenterSessionPasswordDialog(
+        password: passwordController,
+        remember: rememberPassword,
+        onRemember: (value) => setState(() => rememberPassword = value),
+        onCancel: cancel,
+        onSubmit: submit,
+      ));
     }
 
     descWidget(String text) {
@@ -1132,7 +1166,7 @@ _connectDialog(
       title: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
+          Icon(Icons.password_rounded, color: _dialogAccent(context)),
           Text(translate('Password Required')).paddingOnly(left: 10),
         ],
       ),
@@ -1159,7 +1193,7 @@ _connectDialog(
       onSubmit: submit,
       onCancel: cancel,
     );
-  });
+  }, customLayer: centered);
 }
 
 void showWaitUacDialog(
@@ -1494,7 +1528,7 @@ showSetOSPassword(
       title: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.password_rounded, color: MyTheme.accent),
+          Icon(Icons.password_rounded, color: _dialogAccent(context)),
           Text(translate('OS Password')).paddingOnly(left: 10),
         ],
       ),
@@ -2198,7 +2232,7 @@ void renameDialog(
       title: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.edit_rounded, color: MyTheme.accent),
+          Icon(Icons.edit_rounded, color: _dialogAccent(context)),
           Text(translate('Rename')).paddingOnly(left: 10),
         ],
       ),
@@ -2552,7 +2586,7 @@ void addPeersToAbDialog(
       title: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(IconFont.addressBook, color: MyTheme.accent),
+          Icon(IconFont.addressBook, color: _dialogAccent(context)),
           Text(translate('Add to address book')).paddingOnly(left: 10),
         ],
       ),
@@ -2627,7 +2661,7 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
       title: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.key, color: MyTheme.accent),
+          Icon(Icons.key, color: _dialogAccent(context)),
           Text(translate(peer.password.isEmpty
                   ? 'Set shared password'
                   : 'Change Password'))
@@ -2643,7 +2677,9 @@ void setSharedAbPasswordDialog(String abName, Peer peer) {
                 suffixIcon: IconButton(
                   icon: Icon(
                       passwordVisible ? Icons.visibility : Icons.visibility_off,
-                      color: MyTheme.lightTheme.primaryColor),
+                      color: CenterTheme.active(context)
+                ? context.subtle
+                : MyTheme.lightTheme.primaryColor),
                   onPressed: () {
                     setState(() {
                       passwordVisible = !passwordVisible;
